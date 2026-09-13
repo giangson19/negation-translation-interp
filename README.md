@@ -135,7 +135,7 @@ python scripts/rescore_intervention_llm.py \
 ## Ablations
 
 
-**v_not unembedding control:**
+**v_not embedding control:**
 
 ```bash
 python scripts/ablations/build_v_not_control.py \
