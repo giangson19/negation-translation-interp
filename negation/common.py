@@ -92,7 +92,7 @@ def contains_negation_marker(text: str, lang: str = "vi") -> bool:
 
 @dataclass
 class NativePair:
-    """A native minimal pair from the new JSONL data."""
+    """A positive/negative sentence pair loaded from JSONL."""
     positive: str
     negative: str
     predicate: str
@@ -145,5 +145,3 @@ def load_native_pairs(lang: str, split: str, data_root: str = "data/mini-minus-4
                 main_clause=mc_text,
             ))
     return pairs
-
-

@@ -116,5 +116,3 @@ def make_chat_ids(tokenizer, sentence: str, target_prefix: str = "", lang: str =
         prefix_ids = tokenizer.encode(target_prefix, add_special_tokens=False)
         ids = ids + prefix_ids
     return ids
-
-

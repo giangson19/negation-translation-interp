@@ -2,9 +2,9 @@
 
 For each canonical item (216 all-4-lang-verified pairs) we translate the
 source sentence into the requested target language(s) and score with the
-four camera-ready reporting metrics:
+four reporting metrics:
 
-  1. Preservation — LLM judge (Prompt A, gpt-5.6-terra). Judge labels the
+  1. Preservation — LLM judge (Prompt A). Judge labels the
      hypothesis' main-clause polarity as `affirmative` / `negated` /
      `missing` / `unclear`; preservation = fraction where judge polarity
      matches source polarity (`positive`→`affirmative`,
@@ -279,7 +279,7 @@ def load_dataset_rows(path: Path) -> list[dict]:
 
 
 def compute_chrf(hypothesis: str, reference: str) -> float:
-    """Per-sentence chrF (character-3gram F score, sacrebleu default)."""
+    """Per-sentence chrF using sacrebleu defaults (character orders 1–6)."""
     from sacrebleu.metrics import CHRF
     chrf = CHRF()
     return float(chrf.sentence_score(hypothesis, [reference]).score)
@@ -703,8 +703,8 @@ def main():
                     help="HF model id, e.g. google/gemma-3-4b-it")
     ap.add_argument("--device", default="cuda:0")
     ap.add_argument("--source_langs", default="en",
-                    help="comma-separated source ISO codes. Default 'en' "
-                         "(back-compat). Set to 'vi,fr,zh' with "
+                    help="comma-separated source ISO codes. Default 'en'. "
+                         "Set to 'vi,fr,zh' with "
                          "--target_langs en for the reverse-direction "
                          "(x -> en) MT robustness run.")
     ap.add_argument("--target_langs", default="vi,fr,zh",
@@ -723,7 +723,7 @@ def main():
     ap.add_argument("--skip_judge", action="store_true",
                     help="Skip LLM judge (Prompt A) for polarity preservation.")
     ap.add_argument("--judge_model", default=None,
-                    help="Override judge model (default: gpt-4o-mini).")
+                    help="Override the model configured in negation.llm_judge.")
     ap.add_argument("--qe_floor", type=float, default=DEFAULT_QE_FLOOR,
                     help="QE floor for the polarity-preservation-gated view "
                          "in the summary (per-item COMET-Kiwi >= floor).")

@@ -1,4 +1,4 @@
-"""Linear probing on cached native-pair residuals (merged).
+"""Linear probing on cached native-pair residuals.
 
 Two subcommands sharing the fit/apply primitive:
 
@@ -136,7 +136,7 @@ def _cmd_within(args) -> None:
     out_dir = make_output_dir(f"probing/{model_tag}", root=args.output_root)
     save_json(out_dir / "config.json", vars(args))
 
-    print(f"\n{'='*60}\nProbing v2: {model_tag}\n"
+    print(f"\n{'='*60}\nProbing: {model_tag}\n"
           f"  Residuals: {res_dir}\n"
           f"  Directions: {args.directions_dir or 'none (default = residuals_dir)'}\n"
           f"  Output: {out_dir}\n{'='*60}")

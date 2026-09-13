@@ -81,8 +81,8 @@ def make_sae_hook(sae, feature_ids, mode, positions=None,
 def make_bridge_hook(sae, positions=None):
     """Bridge test: SAE encode→decode + error, no feature modification.
 
-    Must reproduce the original hidden states (within float precision).
-    Any performance drop = SAE reconstruction error is too large.
+    Adding the reconstruction error back should recover the input within
+    floating-point precision. Differences test numerical and hook behavior.
     """
     def hook_fn(_m, _i, out):
         hs = _get_hidden_states(out)
@@ -179,7 +179,7 @@ def _collect_sae_acts(sae, model, tokenizer, decoder_layers, device,
             raise KeyError(
                 f"residual_cache missing '{key}' for {len(missing)} pairs "
                 f"(first 5: {missing[:5]}). Re-extract residuals with the "
-                f"latest positions.py — do not silently drop data.")
+                f"requested layer and position.")
         neg_res = torch.stack([residual_cache[f"{p.id}_negative"][key]
                                for p in pairs])
         pos_res = torch.stack([residual_cache[f"{p.id}_positive"][key]

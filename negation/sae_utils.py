@@ -1,7 +1,4 @@
-"""Shared SAE (Sparse Autoencoder) utilities.
-
-Consolidates SAE loading, release constants, and hook factories that were
-duplicated across 7+ SAE intervention scripts.
+"""Load Gemma, Qwen, and Llama sparse autoencoders.
 
 Supports three SAE families with a unified interface (`encode`, `decode`,
 `W_dec.data` shaped `[d_sae, d_model]`):

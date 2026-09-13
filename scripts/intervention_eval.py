@@ -667,8 +667,7 @@ def main():
                              "generation-only sweeps that will be rescored "
                              "later with scripts/rescore_intervention_llm.py.")
     parser.add_argument("--judge_model", type=str, default=None,
-                        help="Override LLM judge model (default: gpt-4o-mini, "
-                             "temperature 0, JSON only).")
+                        help="Override the model configured in negation.llm_judge.")
     parser.add_argument("--apply_at", type=str, default=None,
                         help="Override the position-type at which the "
                              "intervention is APPLIED (does not change which "

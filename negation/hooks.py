@@ -1,8 +1,6 @@
-"""Unified hook factories for decoder-only model interventions.
+"""Direction-intervention hooks for decoder-layer forward outputs.
 
-All hooks operate on layer forward outputs via PyTorch's register_forward_hook
-(or register_forward_pre_hook for head ablation). They use the shared
-_get_hidden_states / _replace_hidden_states helpers from negation.modeling.
+Hooks support tensor and tuple outputs through negation.modeling helpers.
 
 Position convention:
     positions: list[int]  → apply only at those token positions

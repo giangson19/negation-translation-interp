@@ -222,7 +222,7 @@ def score_criteria2(text: str, target_lang: str, confidence_threshold: float = 0
             "criteria2_pass": passed,
         }
     except Exception as e:
-        # fasttext not available — fall back to permissive
+        # Fail language identification if the model cannot be loaded or queried.
         return {"lid_label": f"error:{e}", "lid_confidence": 0.0, "criteria2_pass": False}
 
 
@@ -360,14 +360,7 @@ def score_criteria4(intervened: str, opposite_baseline: str,
 
 def _compose_flip(bare: bool, g2_pass: bool, g3_pass: bool,
                   g4_pass: bool, condition: str) -> bool:
-    """Composite flip = C1 ∧ C2 ∧ C3 ∧ C4 in every scope, source_region
-    included. Dropping C4 lets degenerate outputs pass C1 by containing
-    no negation marker regardless of whether they translate the source
-    (see v_not ablation for concrete failure modes). Canonical dense-d̂
-    runs already sit at C4 ≥ 99.5% under this pin, so the requirement is
-    essentially free on legitimate interventions and only rejects
-    content-shifted / template outputs.
-    """
+    """Require polarity, language, fluency, and chrF criteria in every scope."""
     return bare and g2_pass and g3_pass and g4_pass
 
 
@@ -398,9 +391,8 @@ def score_example(
             (for addition: model's translation of the negative source;
              for removal: model's translation of the positive source)
         target_lang: language the model translates INTO (for detection + LID)
-        condition: intervention scope tag; affects flip composition
-            flip = C1 ∧ C2 ∧ C3 ∧ C4 in every scope, source_region
-            included — see _compose_flip.
+        condition: intervention scope recorded as metadata. All scopes require
+            C1 ∧ C2 ∧ C3 ∧ C4.
     """
     c1 = score_criteria1(baseline, intervened, direction, target_lang)
     c2 = score_criteria2(intervened, target_lang, lid_threshold)
@@ -479,11 +471,8 @@ def score_example_llm(
     eligible = baseline_polarity == pre_polarity
 
     main_flip, flip_raw = derive_flip(flip_judgment, direction)
-    # Refusal is regex-only (empty / garbage / wrong language). meaning_preserved
-    # is NOT a refusal signal — gpt-4o-mini frequently marks legitimate polarity
-    # flips as meaning_preserved="no" (interpreting propositional-truth change),
-    # which would kill true flips at Criteria 1. meaning_preserved still filters
-    # the reported flip via derive_flip().
+    # Detect refusal templates separately from the judge's meaning verdict.
+    # derive_flip() applies the meaning-preservation requirement.
     is_refusal = _is_refusal(intervened, target_lang)
 
     c1 = {
@@ -497,9 +486,8 @@ def score_example_llm(
     }
 
     c2 = score_criteria2(intervened, target_lang, lid_threshold)
-    # Naturalistic Criteria 3: "not empty + right script". Word-count and
-    # unique-ratio thresholds are dropped (they were tuned for short synthetic
-    # minpairs and silently veto long healthy FLORES outputs).
+    # Use relaxed length and repetition thresholds for naturalistic sentences;
+    # retain target-script checks and the 200-word/character maximum.
     c3 = score_criteria3(intervened, target_lang,
                      min_words=1, min_unique_ratio=0.0, max_words=200)
     # Naturalistic Criteria 4: floors calibrated to p5 of chrF(pos_baseline,
