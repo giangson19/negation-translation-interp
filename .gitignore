@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual/Conda envs
+.venv/
+venv/
+env/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Project outputs (experimental artifacts)
+outputs/
+
+# Logs and temp
+*.log
+*.tmp
+
+# API keys / secrets
+secrets.json
+.env
+
+models/
+archived/
