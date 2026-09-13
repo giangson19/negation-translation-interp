@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
@@ -147,29 +147,3 @@ def load_native_pairs(lang: str, split: str, data_root: str = "data/mini-minus-4
     return pairs
 
 
-def flatten_examples_for_conditions(examples: list[Example]) -> list[dict[str, str]]:
-    rows: list[dict[str, str]] = []
-    for ex in examples:
-        rows.append(
-            {
-                "id": ex.id,
-                "pair_type": ex.pair_type,
-                "condition": "positive",
-                "source_en": ex.positive,
-                "expected_vi": ex.expected_positive_vi,
-            }
-        )
-        rows.append(
-            {
-                "id": ex.id,
-                "pair_type": ex.pair_type,
-                "condition": "negative",
-                "source_en": ex.negative,
-                "expected_vi": ex.expected_negative_vi,
-            }
-        )
-    return rows
-
-
-def examples_to_jsonable(examples: list[Example]) -> list[dict[str, Any]]:
-    return [asdict(ex) for ex in examples]

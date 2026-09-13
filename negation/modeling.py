@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any
 
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -119,56 +118,3 @@ def make_chat_ids(tokenizer, sentence: str, target_prefix: str = "", lang: str =
     return ids
 
 
-# Generation & logits
-
-def generate_translation(bundle: ModelBundle, sentence: str, max_new_tokens: int = 64, lang: str = "vi") -> str:
-    user_message = make_prompt(sentence, lang=lang)
-    messages = [{"role": "user", "content": user_message}]
-    ids = _apply_chat_template(bundle.tokenizer, messages, add_generation_prompt=True)
-    input_ids = torch.tensor([ids], device=bundle.device)
-    with torch.no_grad():
-        out = bundle.model.generate(
-            input_ids,
-            do_sample=False,
-            max_new_tokens=max_new_tokens,
-        )
-    generated_ids = out[0][len(ids):]
-    text = bundle.tokenizer.decode(generated_ids, skip_special_tokens=True).strip()
-    return _strip_think_blocks(text)
-
-
-def get_logits_for_next_token(bundle: ModelBundle, prompt: str = None, *, input_ids: list[int] | None = None) -> torch.Tensor:
-    if input_ids is not None:
-        ids_tensor = torch.tensor([input_ids], device=bundle.device)
-    else:
-        ids_tensor = bundle.tokenizer(prompt, return_tensors="pt").input_ids.to(bundle.device)
-    with torch.no_grad():
-        outputs = bundle.model(input_ids=ids_tensor)
-    return outputs.logits[:, -1, :]
-
-
-def tokenize_debug(bundle: ModelBundle, text: str) -> dict[str, Any]:
-    ids = bundle.tokenizer.encode(text, add_special_tokens=False)
-    tokens = [bundle.tokenizer.decode([tok]) for tok in ids]
-    return {"text": text, "token_ids": ids, "token_strs": tokens}
-
-
-def sequence_logprob(bundle: ModelBundle, prompt: str = None, continuation: str = "", *, prompt_ids: list[int] | None = None) -> float:
-    if prompt_ids is None:
-        prompt_ids = bundle.tokenizer.encode(prompt, add_special_tokens=False)
-    cont_ids = bundle.tokenizer.encode(continuation, add_special_tokens=False)
-    full_ids = prompt_ids + cont_ids
-
-    input_ids = torch.tensor([full_ids], device=bundle.device)
-    with torch.no_grad():
-        logits = bundle.model(input_ids=input_ids).logits
-
-    logprobs = torch.log_softmax(logits, dim=-1)
-    # token at position t predicts id at t+1
-    total_lp = 0.0
-    start = len(prompt_ids)
-    for idx in range(start, len(full_ids)):
-        pred_pos = idx - 1
-        tok_id = full_ids[idx]
-        total_lp += float(logprobs[0, pred_pos, tok_id].item())
-    return total_lp

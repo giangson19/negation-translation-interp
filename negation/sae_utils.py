@@ -15,12 +15,8 @@ Supports three SAE families with a unified interface (`encode`, `decode`,
 """
 from __future__ import annotations
 
-from typing import Callable
-
 import torch
 from torch import Tensor, nn
-
-from negation.modeling import _get_hidden_states, _replace_hidden_states
 
 # Gemma Scope 2 release for gemma-3-4b-it residual stream
 SAE_RELEASE = "gemma-scope-2-4b-it-res-all"
@@ -128,104 +124,3 @@ def load_sae(layer: int, device: str, width: str = "16k", l0: str = "small",
     return sae
 
 
-def make_sae_ablation_hook(
-    sae,
-    feature_ids: list[int] | Tensor,
-    n_source: int | None = None,
-) -> Callable:
-    """Zero selected SAE features and reconstruct, preserving the error term.
-
-    h → encode → zero features → decode → add error back.
-
-    Args:
-        sae: loaded SAE model.
-        feature_ids: feature indices to zero.
-        n_source: if set, only modify positions [:n_source]. None = all positions.
-    """
-    if isinstance(feature_ids, list):
-        feature_ids = torch.tensor(feature_ids)
-
-    def hook_fn(_m, _i, out):
-        hs = _get_hidden_states(out)
-        end = min(n_source, hs.shape[1]) if n_source is not None else hs.shape[1]
-        new_hs = hs.clone()
-        src = new_hs[:, :end, :].float()
-        with torch.no_grad():
-            feats = sae.encode(src)
-            recon = sae.decode(feats)
-            error = src - recon
-            feats_abl = feats.clone()
-            feats_abl[:, :, feature_ids] = 0.0
-            new_src = sae.decode(feats_abl) + error
-        new_hs[:, :end, :] = new_src.to(hs.dtype)
-        return _replace_hidden_states(out, new_hs)
-
-    return hook_fn
-
-
-def make_sae_addition_hook(
-    sae,
-    feature_ids: list[int],
-    target_values: dict[int, float],
-    n_source: int | None = None,
-) -> Callable:
-    """Set selected SAE features to target activation values, preserving error.
-
-    h → encode → set features → decode → add error back.
-
-    Args:
-        sae: loaded SAE model.
-        feature_ids: feature indices to set.
-        target_values: mapping from feature id to target activation value.
-        n_source: if set, only modify positions [:n_source]. None = all positions.
-    """
-    def hook_fn(_m, _i, out):
-        hs = _get_hidden_states(out)
-        end = min(n_source, hs.shape[1]) if n_source is not None else hs.shape[1]
-        new_hs = hs.clone()
-        src = new_hs[:, :end, :].float()
-        with torch.no_grad():
-            feats = sae.encode(src)
-            recon = sae.decode(feats)
-            error = src - recon
-            feats_new = feats.clone()
-            for fid in feature_ids:
-                feats_new[:, :, fid] = target_values[fid]
-            new_src = sae.decode(feats_new) + error
-        new_hs[:, :end, :] = new_src.to(hs.dtype)
-        return _replace_hidden_states(out, new_hs)
-
-    return hook_fn
-
-
-def make_sae_amplification_hook(
-    sae,
-    feature_ids: list[int],
-    multiplier: float,
-    n_source: int | None = None,
-) -> Callable:
-    """Scale selected SAE feature activations by a multiplier, preserving error.
-
-    Args:
-        sae: loaded SAE model.
-        feature_ids: feature indices to amplify.
-        multiplier: scaling factor (e.g., 2.0 = double activation).
-        n_source: if set, only modify positions [:n_source]. None = all positions.
-    """
-    def hook_fn(_m, _i, out):
-        hs = _get_hidden_states(out)
-        end = min(n_source, hs.shape[1]) if n_source is not None else hs.shape[1]
-        new_hs = hs.clone()
-        src = new_hs[:, :end, :].float()
-        with torch.no_grad():
-            feats = sae.encode(src)
-            recon = sae.decode(feats)
-            error = src - recon
-            feats_amp = feats.clone()
-            for fid in feature_ids:
-                feats_amp[:, :, fid] *= multiplier
-            new_src = sae.decode(feats_amp) + error
-        new_hs[:, :end, :] = new_src.to(hs.dtype)
-        return _replace_hidden_states(out, new_hs)
-
-    return hook_fn

@@ -3,8 +3,6 @@ from __future__ import annotations
 
 from typing import Optional
 
-from negation.common import Example
-
 PROMPT_PREFIX = "Translate the following sentence into Vietnamese. Only output the translation.\n\nSentence: "
 
 PROMPT_PREFIXES = {
@@ -17,32 +15,6 @@ PROMPT_PREFIXES = {
 
 def get_prompt_prefix(lang: str = "vi") -> str:
     return PROMPT_PREFIXES.get(lang, PROMPT_PREFIX)
-
-
-def extract_target_prefix(ex: Example, neg_marker: str) -> str | None:
-    """Extract Vietnamese subject prefix from expected_negative_vi (part before không).
-
-    For "Cô ấy không thích cà phê.", with neg_marker "không",
-    returns "Cô ấy" -- the part before the negation marker.
-    """
-    text = ex.expected_negative_vi
-    marker = neg_marker.strip()
-    idx = text.find(marker)
-    if idx < 0:
-        return None
-    return text[:idx].strip()
-
-
-def extract_target_prefix_generic(expected_negative: str, neg_marker: str) -> str | None:
-    """Extract target-language subject prefix from expected negative translation.
-
-    Returns the part before the negation marker.
-    """
-    marker = neg_marker.strip()
-    idx = expected_negative.find(marker)
-    if idx < 0:
-        return None
-    return expected_negative[:idx].strip()
 
 
 def _apply_chat_template_ids(tokenizer, msgs) -> list[int]:
