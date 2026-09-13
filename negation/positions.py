@@ -1,4 +1,4 @@
-"""Shared position-finding utilities for source sentences in translation prompts."""
+"""Find source spans, negation markers, and predicate positions in translation prompts."""
 from __future__ import annotations
 
 from typing import Optional
@@ -26,10 +26,11 @@ def _apply_chat_template_ids(tokenizer, msgs) -> list[int]:
 
 
 def token_span_for_source(tokenizer, sentence: str, target_prefix: str = "", lang: str = "vi") -> tuple[list[int], int, int]:
-    """Tokenize the full prompt with chat template and return (prompt_ids, src_start, src_end).
+    """Return chat-template token IDs and the source span [src_start, src_end).
 
-    Uses the chat template so the model sees on-distribution input.
-    If target_prefix is provided, it is appended after the model turn marker.
+    The chat template keeps the prompt in the format the model expects.
+    Compare it with an empty-source prompt to locate the source sentence.
+    If supplied, target_prefix is appended after the model turn marker.
     """
     prompt_prefix = get_prompt_prefix(lang)
     user_content = prompt_prefix + sentence
@@ -65,21 +66,21 @@ SOURCE_NEG_TOKENS = {
     "zh": ("不", "没"),
 }
 
-# Languages whose negation markers form standalone whitespace-delimited words —
-# substring matching produces false positives (fr "ligne" contains "ne";
-# "passage" contains "pas"). Use exact-token match for these.
+# EN/VI/FR negators are separate words or contractions. Match whole tokens
+# or elisions: substring matching would find "ne" in "ligne" and "pas" in
+# "passage".
 _WORD_LEVEL_LANGS = {"en", "vi", "fr"}
 
-# CJK-style languages where a negation marker may be tokenized together with
-# the following verb into a single token (e.g. "不高", "不好"). Substring
-# matching is required and expected.
+# Chinese negators can share a token with the following predicate ("不高",
+# "不好"), so matching within the token is needed here.
 _CJK_NEG_LANGS = {"zh"}
 
 
 def _neg_match_word_level(tok_txt: str, targets: tuple[str, ...]) -> bool:
-    """Match negation token at word level. Accepts:
-    - exact match after strip (e.g. "ne", "pas", "not", "không")
-    - elision-prefix match ("n'annote" starts with "n'")
+    """Match a whole negator or a contraction after stripping whitespace.
+
+    Accepts exact matches such as "ne", "pas", "not", and "không", French
+    elisions such as "n'annote", and English contractions ending in "n't".
     """
     stripped = tok_txt.strip().lower()
     if not stripped:
@@ -98,12 +99,12 @@ def _neg_match_word_level(tok_txt: str, targets: tuple[str, ...]) -> bool:
 def find_negation_token_pos(tokenizer, prompt_ids: list[int], src_start: int, src_end: int, source_lang: str = "en") -> Optional[int]:
     """Find the position of the negation token in the source span.
 
-    Word-level languages (en/vi/fr) use exact-token / elision matching to
-    avoid substring false positives ("ligne" contains "ne", "passage" contains
-    "pas"). Includes a two-token lookahead for split elisions like FR
-    "n'annote" → [' n', "'", 'ann', ...]: returns the "'" position so the
-    following token is treated as the verb. CJK (zh) uses substring matching
-    because negation is often merged with the verb into one token (不高, 不好).
+    For EN/VI/FR, match whole tokens or elisions to avoid finding "ne" in
+    "ligne" or "pas" in "passage". French "n'annote" may split into
+    [' n', "'", 'ann', ...]; checking the next token catches this case.
+    Return the apostrophe position so predicate lookup starts after it.
+    For ZH, match within tokens because a negator and predicate can share
+    one token, as in 不高 or 不好.
     """
     targets = SOURCE_NEG_TOKENS.get(source_lang, ("not", "n't", "cannot"))
     word_level = source_lang in _WORD_LEVEL_LANGS
@@ -112,9 +113,8 @@ def find_negation_token_pos(tokenizer, prompt_ids: list[int], src_start: int, sr
         if word_level:
             if _neg_match_word_level(tok_txt, targets):
                 return i
-            # Split elision lookahead: current token strips to "n" and next
-            # token is "'" — treat as fr "n'" split across two tokens. Return
-            # the apostrophe position; the verb follows immediately.
+            # Handle French n' split into "n" and "'". Return the apostrophe
+            # position so the next token is the first predicate candidate.
             if (i + 1 < src_end
                     and tok_txt.strip() == "n"
                     and tokenizer.decode([prompt_ids[i + 1]]).strip() == "'"
@@ -127,14 +127,16 @@ def find_negation_token_pos(tokenizer, prompt_ids: list[int], src_start: int, sr
 
 
 def _cjk_neg_token_has_verb(tokenizer, prompt_ids: list[int], pos: int, targets: tuple[str, ...]) -> bool:
-    """True if the token at pos contains a negation char AND non-negation chars
-    after it (e.g. "不高" — the verb is merged into the negation token)."""
+    """Check for content after a negator in the same token, as in "不高".
+
+    This identifies tokens that may contain both the negator and predicate.
+    """
     tok_txt = tokenizer.decode([prompt_ids[pos]])
     for t in targets:
         idx = tok_txt.find(t)
         if idx < 0:
             continue
-        # Anything (non-space) after the negation marker inside the same token?
+        # Non-whitespace text after the marker may be the predicate.
         tail = tok_txt[idx + len(t):].strip()
         if tail:
             return True
@@ -142,9 +144,12 @@ def _cjk_neg_token_has_verb(tokenizer, prompt_ids: list[int], pos: int, targets:
 
 
 def find_main_verb_pos(tokenizer, prompt_ids: list[int], src_start: int, src_end: int, neg_pos: Optional[int], source_lang: str = "en") -> Optional[int]:
-    """Find the main verb position -- first alphabetic token after negation
-    (or after start). For CJK, if the negation token itself has content after
-    the marker (merged "不高"), that same position IS the verb residual."""
+    """Find the first alphabetic token after negation, or from source start.
+
+    If that search finds nothing, check whether the CJK negation token also
+    contains the predicate (for example, "不高"). In that case, return the
+    negation token's position so its residual can serve as the verb residual.
+    """
     start = (neg_pos + 1) if neg_pos is not None else src_start
     for i in range(start, src_end):
         tok_txt = tokenizer.decode([prompt_ids[i]]).strip().lower()
@@ -159,10 +164,12 @@ def find_main_verb_pos(tokenizer, prompt_ids: list[int], src_start: int, src_end
 
 
 def _find_token_in_span(tokenizer, prompt_ids: list[int], src_start: int, src_end: int, token_text: str) -> Optional[int]:
-    """Find the position of a token within the source span whose decoded text
-    matches ``token_text`` — either exactly, or as a prefix (to handle
-    cross-sentence tokenization differences, e.g. NEG "écoute" as one token
-    vs POS [" éc", "oute"] as two)."""
+    """Find a source token matching token_text, preferring an exact match.
+
+    If no exact match exists, accept a prefix of at least two characters.
+    This handles tokenization differences between paired sentences: negative
+    "écoute" may be one token while the positive uses [" éc", "oute"].
+    """
     target = token_text.strip().lower()
     if not target:
         return None
@@ -171,8 +178,8 @@ def _find_token_in_span(tokenizer, prompt_ids: list[int], src_start: int, src_en
         tok_txt = tokenizer.decode([prompt_ids[i]]).strip().lower()
         if tok_txt == target:
             return i
-    # Fallback: any token whose stripped text is a non-empty prefix of target
-    # (at least 2 chars) — catches the "écoute" → " éc"+"oute" split.
+    # A prefix of at least two characters also matches split predicates,
+    # such as "écoute" tokenized as " éc" + "oute".
     for i in range(src_start, src_end):
         tok_txt = tokenizer.decode([prompt_ids[i]]).strip().lower()
         if len(tok_txt) >= 2 and target.startswith(tok_txt):

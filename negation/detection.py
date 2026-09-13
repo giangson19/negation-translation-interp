@@ -1,7 +1,7 @@
 """Structured per-language negation detection.
 
-Returns marker identity, position, and type — not just a boolean.
-Each language has its own detector to handle language-specific nuances:
+Each match includes the marker text, character offsets, and marker type.
+The detectors handle these forms:
   - EN: not, n't, no, never
   - VI: không, chưa, chẳng, chả, đâu, không hề, đừng
   - FR: ne…pas (discontinuous), jamais, plus, rien, personne; excludes expletive ne
@@ -122,7 +122,7 @@ _FR_NEG_ADVERBS = [
 # after; excludes bare interjection "non" and "non-" hyphenated compounds.
 _FR_NON_PREFIX = re.compile(r"\bnon\s+\w", re.IGNORECASE)
 
-# Expletive-ne contexts: after these, "ne" is not genuinely negating.
+# These contexts can contain expletive ne, which does not negate the clause.
 _FR_EXPLETIVE_CONTEXTS = re.compile(
     r"\b(?:avant\s+qu|craindre\s+qu|de\s+peur\s+qu|empêcher\s+qu|"
     r"à\s+moins\s+qu|sans\s+qu)", re.IGNORECASE
@@ -141,8 +141,8 @@ def detect_fr(text: str) -> NegationMatch:
                          or re.search(r"\bn[e']\s+\w+\s*$", prefix, re.IGNORECASE)
                          or re.search(r"\bne\b", prefix, re.IGNORECASE)
                          or "n'" in prefix.lower())
-            # Even without explicit ne (colloquial), "pas" alone can negate
-            # But for our regime we require ne…pas
+            # Label ne…pas and related forms here. Bare colloquial pas is
+            # handled separately below.
             if has_ne:
                 # Exclude expletive ne
                 if _FR_EXPLETIVE_CONTEXTS.search(text[:m.start()]):
@@ -173,10 +173,10 @@ def detect_fr(text: str) -> NegationMatch:
 # Chinese
 
 # Ordered longest-first: "没有" before "没".
-# NOTE: single-char markers (不/没/别/未) will false-fire on compound words
-# (未来, 特别, 不同, ...). We accept that for the naturalistic pipeline the
-# LLM judge (Prompt A/B) is authoritative; regex is retained for source-side
-# labeling and minimal-pair Criteria 1 where compounds are rare.
+# Single-character markers (不/没/别/未) also match compounds such as
+# 未来, 特别, and 不同. Naturalistic evaluation therefore uses the LLM judge
+# (Prompt A/B). Regex remains useful for source labeling and minimal-pair
+# Criteria 1, where these compounds are rare.
 _ZH_MARKERS = [
     ("并非", "bingfei"),   # 并非 = "is not / by no means"
     ("未必", "weibi"),     # 未必 = "not necessarily"
@@ -219,12 +219,13 @@ _DETECTORS = {
 
 
 def _normalize_apostrophes(text: str) -> str:
-    """Fold curly apostrophes to ASCII so contraction regexes match.
+    """Fold curly apostrophes to ASCII so EN/FR contraction regexes match.
 
-    Why: Gemma-3-1B-IT (and other models) emit U+2019 `’` in `doesn’t`,
-    `don’t`, `n’`, etc. The EN and FR regexes require ASCII `'`; without
-    this fold, criteria1 under-counts polarity flips by tens of pp on VI/FR/ZH
-    → EN and drops FR ne…pas detection when `n’` is emitted.
+    Gemma-3-1B-IT and other models emit U+2019 in words such as doesn’t,
+    don’t, and n’…. The regexes expect an ASCII apostrophe. Without this
+    normalization, Criteria 1 undercounts VI/FR/ZH-to-EN polarity flips
+    by tens of percentage points on Gemma-1B and misses French n’…pas.
+    Both U+2019 and U+2018 are replaced without changing string length.
     """
     if not isinstance(text, str):
         return ""
@@ -234,9 +235,8 @@ def _normalize_apostrophes(text: str) -> str:
 def detect_negation(text: str, lang: str) -> NegationMatch:
     """Detect negation in text for the given language.
 
-    Returns a NegationMatch with marker identity, character position, and type.
-    For backward compatibility, `match.detected` is equivalent to the old
-    `contains_negation_marker(text, lang)`.
+    Returns a NegationMatch with marker text, character offsets, and type.
+    Use match.detected when only a boolean is needed.
     """
     detector = _DETECTORS.get(lang)
     if detector is None:

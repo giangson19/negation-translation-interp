@@ -1,32 +1,22 @@
-"""Shared intervention-eval runner for dense-direction and SAE-feature sweeps.
+"""Baseline caching, position resolution, and per-cell intervention evaluation.
 
-The two intervention scripts (`scripts/intervention_eval.py` and
-`scripts/sae_intervention_eval.py`) share the same inner loop:
+Dense and SAE drivers both use load_or_compute_baselines and resolve_positions.
+The SAE driver also uses run_intervention_cell; the dense driver keeps its own
+loop. For each pair, the runner resolves positions, builds and registers a
+hook, generates the translation, removes the hook, and scores the result with
+score_example or score_example_llm. A hook factory supplies the intervention,
+such as a residual shift or an SAE encode/modify/decode operation.
 
-    for pair in eval_pairs:
-        positions = resolve_positions(pair, scope, ...)
-        hook = hook_factory(positions)
-        handle = decoder_layers[layer].register_forward_hook(hook)
-        intervened = generate_from_ids(model, ids)
-        handle.remove()
-        result = score_example(...)     # or score_example_llm
-
-They only differ in how they build `hook_factory` (dense: additive on d_hat;
-SAE: encode→modify→decode or decoder-vector add). This module owns the shared
-pieces:
-
-  - `load_or_compute_baselines` — pos/neg baseline cache at
+load_or_compute_baselines reads or writes the positive and negative translations
+at the path supplied by the caller. The drivers use:
     outputs/baselines_cache/<model_slug>/baselines_<src>_to_<tgt>_n<N>.jsonl
-  - `resolve_positions` — scope→positions resolver
-  - `run_intervention_cell` — the per-pair generate+score loop
 
-Scope names (unified across dense and SAE):
-
-    single_pos      one token at `single_pos_type` from `pmap`
-    source_region   range(source_start, source_end)
-    all_pos         None (hook applies at every position)
-    clause_only     per-example [start, end) from `position_ranges`;
-                    falls back to source_region if pair.id not in dict
+resolve_positions supports four scopes:
+    single_pos     One token selected by single_pos_type from the position map.
+    source_region  Source-sentence tokens in [source_start, source_end).
+    all_pos        None, telling the hook to apply at every position.
+    clause_only    The example's [start, end) token range from position_ranges.
+                   Missing ranges fall back to source_region.
 """
 from __future__ import annotations
 
@@ -60,9 +50,10 @@ class Baselines:
 
 
 class PositionUnresolvable(Exception):
-    """Raised by `resolve_positions` when the scope produces no valid target
-    positions for the given pair (e.g. single_pos and pmap has no entry).
-    The caller should skip this pair."""
+    """The requested single-position anchor is missing from the position map.
+
+    Evaluation callers catch this exception and skip the pair.
+    """
 
 
 def load_or_compute_baselines(
@@ -73,7 +64,7 @@ def load_or_compute_baselines(
     generate_fn: Callable | None = None,
     desc: str = "Baselines",
 ) -> dict[str, Baselines]:
-    """Load pos/neg baselines from cache_path, or generate + save to disk.
+    """Load positive and negative baselines, or generate and save them.
 
     Cache format: JSONL rows {id, pos_baseline, neg_baseline}. If all eval-pair
     ids are present in the cache, the file is reused as-is.
@@ -128,7 +119,7 @@ def resolve_positions(
     position_ranges: dict[str, tuple[int, int]] | None = None,
     pair_negative: str | None = None,
 ) -> list[int] | None:
-    """Return target positions for the given (pair, scope). None = all positions.
+    """Return token positions for this pair and scope; None means all positions.
 
     Args:
         sent: the input sentence (pair.positive for addition, pair.negative
@@ -199,10 +190,11 @@ def run_intervention_cell(
     generate_persistent_fn: Callable | None = None,
     use_positive_source: bool | None = None,
 ) -> tuple[dict, list[CriteriaResult]]:
-    """Evaluate one intervention config against `pairs`. Returns (agg, results).
+    """Evaluate one intervention configuration and return (summary, results).
 
-    `hook_factory(positions)` returns a forward hook installed at `layer` on
-    every pair. `positions` is a list of ints or None (all-positions).
+    hook_factory(positions) builds the forward hook for each pair at layer.
+    Positions are token indices, or None to apply at all positions. The hook
+    is removed after generation, including when generation raises an error.
 
     `use_positive_source` overrides the default source-side of the pair:
         None (default): positive for addition, negative for removal
