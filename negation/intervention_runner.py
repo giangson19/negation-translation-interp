@@ -11,10 +11,9 @@ load_or_compute_baselines reads or writes the positive and negative translations
 at the path supplied by the caller. The drivers use:
     outputs/baselines_cache/<model_slug>/baselines_<src>_to_<tgt>_n<N>.jsonl
 
-resolve_positions supports four scopes:
+resolve_positions supports three scopes:
     single_pos     One token selected by single_pos_type from the position map.
     source_region  Source-sentence tokens in [source_start, source_end).
-    all_pos        None, telling the hook to apply at every position.
     clause_only    The example's [start, end) token range from position_ranges.
                    Missing ranges fall back to source_region.
 """
@@ -37,9 +36,9 @@ from negation.modeling import make_chat_ids
 from negation.positions import get_position_map
 
 
-Scope = Literal["single_pos", "source_region", "all_pos", "clause_only"]
+Scope = Literal["single_pos", "source_region", "clause_only"]
 
-VALID_SCOPES = ("single_pos", "source_region", "all_pos", "clause_only")
+VALID_SCOPES = ("single_pos", "source_region", "clause_only")
 
 
 @dataclass
@@ -135,9 +134,6 @@ def resolve_positions(
         PositionUnresolvable if scope == "single_pos" and single_pos_type is
         not present in pmap.
     """
-    if scope == "all_pos":
-        return None
-
     if scope == "clause_only" and position_ranges and pair.id in position_ranges:
         s, e = position_ranges[pair.id]
         return list(range(int(s), int(e)))
@@ -179,42 +175,27 @@ def run_intervention_cell(
     scope: Scope,
     single_pos_type: str | None = None,
     position_ranges: dict[str, tuple[int, int]] | None = None,
-    use_persistent: bool = False,
     scale: float | None = None,
     position_type_label: str = "",
     condition: str = "",
     use_llm_judge: bool = False,
     judge_model: str | None = None,
-    early_stop_n: int = 0,
     generate_fn: Callable | None = None,
-    generate_persistent_fn: Callable | None = None,
-    use_positive_source: bool | None = None,
 ) -> tuple[dict, list[CriteriaResult]]:
     """Evaluate one intervention configuration and return (summary, results).
 
     hook_factory(positions) builds the forward hook for each pair at layer.
-    Positions are token indices, or None to apply at all positions. The hook
-    is removed after generation, including when generation raises an error.
-
-    `use_positive_source` overrides the default source-side of the pair:
-        None (default): positive for addition, negative for removal
-        True:  always pair.positive
-        False: always pair.negative
+    The hook is removed after generation, including when generation raises.
     """
     if generate_fn is None:
         generate_fn = generate_from_ids
-    if use_persistent and generate_persistent_fn is None:
-        from negation.sae_interventions import generate_persistent
-        generate_persistent_fn = generate_persistent
 
     if scope not in VALID_SCOPES:
         raise ValueError(f"scope must be one of {VALID_SCOPES}, got {scope!r}")
 
-    if use_positive_source is None:
-        use_positive_source = direction == "addition"
+    use_positive_source = direction == "addition"
 
     combo_results: list[CriteriaResult] = []
-    n_flips = 0
 
     for pair in pairs:
         bl = baselines[pair.id]
@@ -243,12 +224,7 @@ def run_intervention_cell(
         handle = decoder_layers[layer].register_forward_hook(hook)
         try:
             chat_ids = make_chat_ids(tokenizer, sent, lang=target_lang)
-            if use_persistent:
-                intervened = generate_persistent_fn(
-                    model, tokenizer, chat_ids, device)
-            else:
-                intervened = generate_fn(
-                    model, tokenizer, chat_ids, device)
+            intervened = generate_fn(model, tokenizer, chat_ids, device)
         finally:
             handle.remove()
 
@@ -276,9 +252,5 @@ def run_intervention_cell(
                 condition=condition,
             )
         combo_results.append(result)
-        if result.criteria1_pass:
-            n_flips += 1
-        if early_stop_n > 0 and len(combo_results) == early_stop_n and n_flips == 0:
-            break
 
     return aggregate_results(combo_results), combo_results

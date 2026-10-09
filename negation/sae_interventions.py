@@ -10,20 +10,9 @@ import torch
 from negation.modeling import (
     _get_hidden_states,
     _replace_hidden_states,
-    _strip_think_blocks,
 )
 from negation.positions import get_position_map
 from tqdm import tqdm
-
-
-def generate_persistent(model, tokenizer, ids, device, max_new_tokens=64):
-    """Generate with use_cache=False so hooks fire on every autoregressive step."""
-    t = torch.tensor([ids], device=device)
-    with torch.no_grad():
-        out = model.generate(t, do_sample=False, max_new_tokens=max_new_tokens,
-                             use_cache=False)
-    text = tokenizer.decode(out[0][len(ids):], skip_special_tokens=True).strip()
-    return _strip_think_blocks(text)
 
 
 def make_sae_hook(sae, feature_ids, mode, positions=None,

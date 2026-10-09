@@ -8,7 +8,7 @@ estimation, `eval` for evaluation).
 
 | Dataset | Construction | Row count (per language) | Purpose |
 |---|---|---|---|
-| [Mini-minus-4](mini-minus-4/) | synthetic minpairs (LLM-generated, template-controlled) | 150 extract + 100 eval | Direction estimation + canonical steering evaluation |
+| [Mini-minus-4](mini-minus-4/) | synthetic minpairs (LLM-generated, template-controlled) | 150 extract + 100 eval + 100 test | Direction estimation + pin selection + held-out headline reporting |
 | [FLORES-minus-4](flores-minus-4/) | naturalistic FLORES-200 sentences (LLM-negated, human-verified) | 216 eval | Generalization test — does a direction learned on minpairs transfer to real sentences? |
 
 Direction estimation for every experiment is performed on the
@@ -22,10 +22,10 @@ evaluation-only — there is no naturalistic extraction pool.
 ├── README.md                       # this file
 ├── mini-minus-4/
 │   ├── README.md                   # schema + reader for the synthetic dataset
-│   ├── en/{extract,eval}.jsonl
-│   ├── vi/{extract,eval}.jsonl
-│   ├── fr/{extract,eval}.jsonl
-│   └── zh/{extract,eval}.jsonl
+│   ├── en/{extract,eval,test}.jsonl
+│   ├── vi/{extract,eval,test}.jsonl
+│   ├── fr/{extract,eval,test}.jsonl
+│   └── zh/{extract,eval,test}.jsonl
 └── flores-minus-4/
     ├── README.md                   # schema + reader for the naturalistic dataset
     ├── en/eval.jsonl
@@ -67,8 +67,9 @@ def load(dataset: str, split: str, lang: str,
     with p.open() as f:
         return [json.loads(line) for line in f]
 
-mini_eval    = load("mini-minus-4",   "eval",    "en")   # 100 rows
 mini_extract = load("mini-minus-4",   "extract", "en")   # 150 rows
+mini_eval    = load("mini-minus-4",   "eval",    "en")   # 100 rows
+mini_test    = load("mini-minus-4",   "test",    "en")   # 100 rows
 flores_eval  = load("flores-minus-4", "eval",    "en")   # 216 rows
 ```
 
@@ -88,12 +89,12 @@ FLORES-minus-4 (`flores-minus-4/en/eval.jsonl`):
 
 ## Row counts
 
-| lang | mini extract | mini eval | flores eval |
-|---|---|---|---|
-| en | 150 | 100 | 216 |
-| vi | 150 | 100 | 216 |
-| fr | 150 | 100 | 216 |
-| zh | 150 | 100 | 216 |
+| lang | mini extract | mini eval | mini test | flores eval |
+|---|---|---|---|---|
+| en | 150 | 100 | 100 | 216 |
+| vi | 150 | 100 | 100 | 216 |
+| fr | 150 | 100 | 100 | 216 |
+| zh | 150 | 100 | 100 | 216 |
 
 ## Licensing
 
@@ -101,3 +102,10 @@ FLORES-minus-4 (`flores-minus-4/en/eval.jsonl`):
 - **FLORES-minus-4**: derived from FLORES-200 (dev split); the negated
   counterparts are LLM-generated and human-verified. Derived work
   inherits FLORES-200's **CC BY-SA 4.0** license.
+
+## Unseen source languages
+
+`mini-minus-4/{ru,hi,ar,id}/test.jsonl` contains 100 pairs per language.
+These test-only extensions evaluate transfer of EN-derived directions and
+features to Russian, Hindi, Arabic, and Indonesian, with EN as the target.
+Use `--split test` and retain EN as the direction/feature discovery language.

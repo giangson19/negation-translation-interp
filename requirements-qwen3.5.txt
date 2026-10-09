@@ -17,6 +17,7 @@ safetensors==0.8.0
 numpy==1.26.4
 scipy==1.15.3
 scikit-learn==1.7.2
+sae-lens==6.30.0
 
 # Install transformers from the HuggingFace main branch:
 #     pip install "git+https://github.com/huggingface/transformers@main"

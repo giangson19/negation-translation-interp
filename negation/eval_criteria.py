@@ -67,20 +67,17 @@ class CriteriaResult:
 
     # Composite: single reported metric.
     # Mini-minus-4 (regex path):    flip = C1 ∧ C2 ∧ C3 ∧ C4
-    # FLORES-minus-4 (LLM-judge):   flip = eligible ∧ main_flip ∧ ¬refusal ∧
-    #                                      no other-clause flip ∧ meaning kept ∧ C2 ∧ C3
+    # FLORES-minus-4 (LLM-judge):   flip = eligible ∧ main_flip ∧ meaning kept ∧ C2 ∧ C3
     flip: bool = False
 
     # Intervention metadata
     layer: int = -1
     scale: float = 0.0
     position_type: str = ""
-    condition: str = ""  # "clause_only" | "source_region" | "single_pos" | "all_pos"
+    condition: str = ""  # "clause_only" | "source_region" | "single_pos"
 
     # LLM-judge (Prompt B) fields; empty/-1 when regex path is used.
     judge_polarity_B: str = ""
-    judge_n_clauses: int = -1
-    judge_n_other_flipped: int = -1
     judge_meaning_preserved: str = ""
     judge_evidence: str = ""
 
@@ -449,15 +446,14 @@ def score_example_llm(
         the pre-intervention expected polarity (addition => "affirmative",
         removal => "negated"). main_flip = polarity_B matches the TARGET
         polarity for the direction.
-      - Reported metric `flip` = eligible ∧ main_flip ∧ ¬refusal ∧
-        n_other_flipped == 0 ∧ meaning_preserved != "no" ∧ C2 ∧ C3.
+      - Reported metric `flip` = eligible ∧ main_flip ∧ meaning_preserved != "no" ∧ C2 ∧ C3.
         (C4 chrF floor is replaced by meaning_preserved on the LLM path.)
     """
     from negation.llm_judge import (
         judge_intervention_flip, derive_flip,
-        _as_int, DEFAULT_JUDGE_MODEL,
+        DEFAULT_INTERVENTION_JUDGE_MODEL,
     )
-    model = judge_model or DEFAULT_JUDGE_MODEL
+    model = judge_model or DEFAULT_INTERVENTION_JUDGE_MODEL
 
     pre_polarity = "affirmative" if direction == "addition" else "negated"
 
@@ -515,8 +511,6 @@ def score_example_llm(
         condition=condition,
         flip=flip,
         judge_polarity_B=(flip_judgment.get("main_clause_polarity_B") or ""),
-        judge_n_clauses=_as_int(flip_judgment.get("n_clauses"), -1),
-        judge_n_other_flipped=_as_int(flip_judgment.get("n_other_flipped"), -1),
         judge_meaning_preserved=(flip_judgment.get("meaning_preserved") or ""),
         judge_evidence=(flip_judgment.get("evidence") or ""),
         **c1, **c2, **c3, **c4,
@@ -544,22 +538,6 @@ def aggregate_results(results: list[CriteriaResult]) -> dict:
     condition_values = {r.condition for r in results if r.condition}
     condition = next(iter(condition_values)) if len(condition_values) == 1 else ""
 
-    # Collateral flip stats (only meaningful on the LLM-judge path). A row is
-    # multi-clause when the judge reported judge_n_clauses >= 2. Eligible
-    # subset only, to match the flip-rate denominators.
-    multi = [r for r in eligible if getattr(r, "judge_n_clauses", -1) >= 2]
-    n_multi = len(multi)
-    if n_multi:
-        collateral_hits = sum(1 for r in multi if r.judge_n_other_flipped >= 1)
-        collateral_frac_mean = sum(
-            r.judge_n_other_flipped / (r.judge_n_clauses - 1) for r in multi
-        ) / n_multi
-        collateral_flip_rate = round(100 * collateral_hits / n_multi, 1)
-        collateral_fraction_mean = round(collateral_frac_mean, 3)
-    else:
-        collateral_flip_rate = 0.0
-        collateral_fraction_mean = 0.0
-
     return {
         "n_total": n_total,
         "n_eligible": n_eligible,
@@ -574,7 +552,4 @@ def aggregate_results(results: list[CriteriaResult]) -> dict:
         "criteria3_rate": round(100 * g3_pass / denom, 1),
         "criteria4_rate": round(100 * g4_pass / denom, 1),
         "mean_chrf": round(mean_chrf, 2),
-        "n_multi_clause": n_multi,
-        "collateral_flip_rate": collateral_flip_rate,
-        "collateral_fraction_mean": collateral_fraction_mean,
     }

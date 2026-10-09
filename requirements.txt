@@ -13,8 +13,8 @@ safetensors==0.7.0
 sentencepiece==0.2.1
 huggingface_hub
 
-# SAE loading (Gemma Scope SAEs)
-sae-lens==6.43.0
+# Verified paper environment; newer versions dropped Llama Scope input scaling.
+sae-lens==6.30.0
 
 # Core scientific stack
 numpy==1.26.4

@@ -8,7 +8,7 @@ Translation*.
 ```
 .
 ├── data/
-│   ├── mini-minus-4/          # synthetic minimal pairs (en/vi/fr/zh, extract+eval splits)
+│   ├── mini-minus-4/          # synthetic minimal pairs (en/vi/fr/zh, extract+eval+test splits)
 │   └── flores-minus-4/        # naturalistic canonical eval set (en/vi/fr/zh, eval only)
 ├── negation/                  # core library (positions, hooks, criteria, judge, SAE utils)
 └── scripts/
@@ -19,7 +19,7 @@ Translation*.
     ├── flores_mt_benchmark.py         # translation-quality baseline
     ├── rescore_intervention_llm.py    # post-hoc LLM-judge rescoring
     └── ablations/
-        └── build_baseline_directions.py
+        └── build_gaussian_dirs.py
 ```
 
 All commands below are run from the repo root. Set `OPENAI_API_KEY` in the
@@ -104,8 +104,22 @@ python scripts/sae_intervention_eval.py \
     --device cuda:0
 ```
 
-The same script drives the FLORES-minus-4 sweep by switching `--data_root`
-to `data/flores-minus-4`.
+For FLORES-minus-4, use `--data_root data/flores-minus-4 --split eval
+--n_eval 216 --discovery_data_root data/mini-minus-4 --feature_lang en`.
+The main-repo FLORES directory carries copies of Mini extraction files;
+this release keeps those files only under Mini and names discovery separately.
+Discovery uses Mini's extraction pairs even with fixed feature IDs, because
+their signed DIM weights must be computed. `--residual_cache` must contain
+residuals for that same discovery set and feature language. The SAE driver
+generates and rule-scores outputs; pass its `details.jsonl` to
+`rescore_intervention_llm.py` for the FLORES headline metric.
+
+Held-out Mini runs require `--split test` in both intervention drivers.
+RU/HI/AR/ID each contain 100 test pairs and no discovery splits. For dense
+transfer, use `--lang ru --dir_lang en --split test` with the EN direction
+file (likewise for `hi`, `ar`, `id`). For SAE transfer, use `--source_lang ru
+--feature_lang en --split test` with the frozen EN feature and scale. These
+four source languages translate into English by default.
 
 ## Translation-quality baseline
 
@@ -122,36 +136,52 @@ python scripts/flores_mt_benchmark.py \
 
 ## LLM-judge rescoring
 
+Intervention judging defaults to GPT-5.6-Terra; baseline MT preservation uses
+GPT-5.6-Luna. Override either with `--judge_model`. Prompt B asks for A/B
+main-clause polarity and meaning preservation, with no collateral condition.
+The revised prompt has a separate cache key. Offline rescoring writes
+`<stem>_llm_v4.jsonl` and `summaries_<lang>_llm_v4.json`, preserving older
+outputs. Resume distinguishes layers, directions, scopes, input text,
+prompt version, and judge model.
+
 Any intervention run produced with `--no_llm_judge` (or from a legacy sweep)
 can be rescored offline with Prompt B:
 
 ```bash
 python scripts/rescore_intervention_llm.py \
     --results outputs/intervention_eval/add/<run_dir>/results_vi.jsonl \
-    --lang vi --target_lang vi \
+    --lang vi --target_lang en \
     --data_root data/flores-minus-4
 ```
 
 ## Ablations
 
 
-**v_not embedding control:**
+**Norm-matched Gaussian direction control (CPU):**
 
 ```bash
-python scripts/ablations/build_v_not_control.py \
-    --model google/gemma-3-4b-it --layer 10 \
-    --dir_pt_dir outputs/activations/gemma-3-4b-it/<timestamp>
+python scripts/ablations/build_gaussian_dirs.py \
+    --activations_root outputs/activations/gemma-3-4b-it/<timestamp> \
+    --lang en --layer 10 --position main_verb \
+    --seed_base 0 --n_seeds 5 \
+    --out_dir outputs/controls/gaussian/gemma-3-4b-it/L10
 ```
 
-Then feed the produced `directions_notavg_L<layer>.pt` into
-`intervention_eval.py --directions`.
+Pass each generated `directions_en_gauss_seed0000.pt` (through `0004`) to
+`intervention_eval.py --directions`, using the same layer, extraction
+position, source-region scope, split, and per-language/per-mode scale as
+the real-direction run. Evaluate both `--mode add` and `--mode subtract`;
+report the median flip rate across five seeds for each cell. The manifest
+records seeds, reference norm, and cosine to the real direction. Default
+seeds are 0–4, as specified in the paper.
 
 ## Notes
 
 - `main_verb` in code = "negated predicate" (np) in the paper;
   `final_source_token` = "fst".
-- `Mini-minus-4` (synthetic) and `FLORES-minus-4` (naturalistic) are the two
-  released evaluation datasets; both share the per-lang `eval.jsonl` schema
-  under `data/`.
+- `Mini-minus-4` (synthetic, three splits: `extract` / `eval` / `test`) and
+  `FLORES-minus-4` (naturalistic, `eval` only) are the two released
+  evaluation datasets. See `data/mini-minus-4/README.md` for the
+  dev/held-out split policy.
 - Intervention output directory: `outputs/intervention_eval/<mode>/<run>/`;
   SAE runs land under `outputs/sae_intervention_eval/<run>/`.

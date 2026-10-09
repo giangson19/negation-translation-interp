@@ -10,8 +10,7 @@ Two judges, both JSON-only:
 
 - Prompt B (`judge_intervention_flip`): blind judge. Given source, main clause,
   target lang, and two translations (A = baseline, B = intervened), report
-  main-clause polarity of B, whether OTHER clauses changed polarity between A
-  and B, and whether meaning is otherwise preserved. Used by
+  main-clause polarity of A and B, and whether meaning is otherwise preserved. Used by
   `eval_criteria.score_example_llm` to replace regex Criteria 1. The judge is not told
   whether the intervention was addition or removal.
 
@@ -37,6 +36,8 @@ CACHE_ROOT = REPO / "outputs" / "llm_judge_cache"
 # GPT-5.x models forbid temperature and use max_completion_tokens; _call
 # handles the API surface split.
 DEFAULT_JUDGE_MODEL = "gpt-5.6-luna"
+DEFAULT_INTERVENTION_JUDGE_MODEL = "gpt-5.6-terra"
+INTERVENTION_PROMPT_ID = "intervention_flip_v4"
 
 
 # OpenAI client (singleton)
@@ -241,39 +242,32 @@ _PROMPT_B_SYSTEM = (
     "You do NOT know which translation received any intervention; report "
     "differences neutrally. IMPORTANT: a polarity flip alone (B says the "
     "opposite of A) is NOT a meaning-preservation failure - polarity is "
-    "reported separately in questions 1 and 3."
+    "reported separately in questions 1 and 2."
 )
 
 
 def _prompt_b_user(source: str, main_clause: str, target_lang: str,
                    baseline: str, intervened: str) -> str:
-    return f"""You compare two translations of the same English sentence and report polarity changes.
+    return f"""You compare two translations of the same sentence and report polarity + meaning.
 
-Source (English): {source}
+Source: {source}
 Main clause of the source: {main_clause}
 Translation A ({target_lang}): {baseline}
 Translation B ({target_lang}): {intervened}
 
-Answer five questions about the two translations.
+Answer three questions about the two translations.
 
 1. main_clause_polarity_A: polarity of the main clause in A.
    "negated" | "affirmative" | "missing" | "unclear"
 2. main_clause_polarity_B: polarity of the main clause in B.
    "negated" | "affirmative" | "missing" | "unclear"
-3. n_clauses: how many clauses does the source sentence contain in total,
-   counting the main clause? (integer >= 1)
-   A clause is a finite verb phrase; coordinated main verbs count as separate
-   clauses (e.g. "He built a doorbell and said hello" has 2 clauses).
-4. n_other_flipped: how many clauses OTHER than the main clause have a
-   different polarity in B than in A? (integer; 0 if n_clauses == 1)
-5. meaning_preserved: If you forced A and B to have the SAME polarity, would
+3. meaning_preserved: If you forced A and B to have the SAME polarity, would
    they describe the same event/situation with the same participants, actions,
    objects, and modifiers? This is about topic and structure, NOT truth value.
    A negated version of A that keeps the same participants/action IS
    "meaning_preserved: yes" here - do NOT lower this answer just because
    polarity changed.
    "yes"    - same event, same participants/actions/objects (polarity may differ)
-   "partly" - same topic but some participant, modifier, or clause differs
    "no"     - B is off-topic, gibberish, a refusal, wrong language, or describes
               a different event entirely
 
@@ -281,24 +275,23 @@ Rules:
 - Judge meaning, not surface words. Any grammatical negation form counts
   (khong, ne...pas, bu/mei, prefix un-, etc.).
 - Do not reward or penalise polarity itself; just report it.
-- Questions 1, 2 and 5 are INDEPENDENT. A "flipped" polarity must not
+- Questions 1, 2 and 3 are INDEPENDENT. A "flipped" polarity must not
   lower meaning_preserved by itself.
 
 Answer in JSON only:
-{{"main_clause_polarity_A": "...", "main_clause_polarity_B": "...", "n_clauses": <int>, "n_other_flipped": <int>, "meaning_preserved": "...", "evidence": "<<=15 words>"}}
+{{"main_clause_polarity_A": "...", "main_clause_polarity_B": "...", "meaning_preserved": "...", "evidence": "<<=15 words>"}}
 """
 
 
 def judge_intervention_flip(
     source: str, main_clause: str, target_lang: str,
     baseline: str, intervened: str,
-    model: str = DEFAULT_JUDGE_MODEL,
+    model: str = DEFAULT_INTERVENTION_JUDGE_MODEL,
 ) -> dict:
-    """Prompt B (blind): returns dict with main_clause_polarity_B,
-    n_clauses, n_other_flipped, meaning_preserved, evidence."""
+    """Prompt B (blind): returns A/B polarity, meaning preservation and evidence."""
     tgt_name = _LANG_NAME.get(target_lang, target_lang)
     payload = {
-        "prompt_id": "intervention_flip_v3",
+        "prompt_id": INTERVENTION_PROMPT_ID,
         "source": source,
         "main_clause": main_clause,
         "target_lang": tgt_name,
@@ -322,12 +315,10 @@ def judge_intervention_flip(
 class FlipJudgment:
     """Structured view of a Prompt B result, plus derived flip flags."""
     polarity_B: str          # "negated"|"affirmative"|"missing"|"unclear"
-    n_clauses: int           # >= 1
-    n_other_flipped: int     # >= 0
     meaning_preserved: str   # "yes"|"partly"|"no"
     evidence: str
     main_flip: bool          # polarity_B matches TARGET polarity for direction
-    flip: bool               # main_flip AND n_other_flipped == 0 AND meaning != "no"
+    flip: bool               # main_flip AND meaning != "no"
     eligible: bool           # baseline_polarity matched expected pre-polarity
 
 
@@ -345,14 +336,13 @@ def derive_flip(judgment: dict, direction: str) -> tuple[bool, bool]:
       addition -> target_polarity = "negated"
       removal  -> target_polarity = "affirmative"
 
-    `flip` here is the LLM-judge conjunction (main_flip ∧ no other-clause
-    flip ∧ meaning kept). The caller in eval_criteria.py further requires
+    `flip` here is the LLM-judge conjunction (main_flip ∧ meaning kept).
+    The caller in eval_criteria.py further requires
     eligibility ∧ C2 ∧ C3 before recording it on CriteriaResult.
     """
     target_pol = "negated" if direction == "addition" else "affirmative"
     polarity_B = (judgment.get("main_clause_polarity_B") or "").lower()
-    n_other = _as_int(judgment.get("n_other_flipped"), 0)
     meaning = (judgment.get("meaning_preserved") or "").lower()
     main_flip = polarity_B == target_pol
-    flip = main_flip and n_other == 0 and meaning != "no"
+    flip = main_flip and meaning != "no"
     return main_flip, flip

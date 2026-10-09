@@ -25,7 +25,10 @@ TRANSLATE_PROMPTS = {
 }
 
 # For native pairs: source_lang → target_lang for translation prompts
-TRANSLATION_TARGETS = {"en": "vi", "vi": "en", "fr": "en", "zh": "en"}
+TRANSLATION_TARGETS = {
+    "en": "vi", "vi": "en", "fr": "en", "zh": "en",
+    "ru": "en", "hi": "en", "ar": "en", "id": "en",
+}
 
 
 @dataclass

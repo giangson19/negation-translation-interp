@@ -70,14 +70,21 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--data_root", default="data/mini-minus-4",
                    help="Dataset root: `data/mini-minus-4` (synthetic minpairs) "
                         "or `data/flores-minus-4` (naturalistic; eval-only).")
+    p.add_argument("--discovery_data_root", default="data/mini-minus-4",
+                   help="Dataset root for feature discovery on extract.jsonl; "
+                        "independent of the evaluation --data_root.")
     p.add_argument("--output_root", default="outputs")
     p.add_argument("--residual_cache", type=str, default="",
-                   help="Directory containing residuals_{source_lang}_extract.pt. "
+                   help="Directory containing residuals_{feature_lang}_extract.pt. "
                         "If present, DIM selection encodes cached residuals in a "
                         "single SAE call. Pass '' to disable and fall back to "
                         "per-prompt forwards.")
     p.add_argument("--n_discovery", type=int, default=150)
     p.add_argument("--n_eval", type=int, default=100)
+    p.add_argument("--split", type=str, default="eval",
+                   choices=["extract", "eval", "test"],
+                   help="Dataset split to evaluate on. Feature discovery "
+                        "always uses the extract split.")
     p.add_argument("--source_lang", default="en",
                    help="Language of evaluation prompts.")
     p.add_argument("--target_lang", default=None,
@@ -101,8 +108,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "JSON file mapping {\"L4\": [fids...], ...}. When set, "
                         "--k_values is ignored; the sole K per layer is len(fids).")
     p.add_argument("--scopes", nargs="+", default=["source_region"],
-                   choices=["single_pos", "source_region", "all_pos",
-                            "clause_only"],
+                   choices=["single_pos", "source_region", "clause_only"],
                    help="single_pos: apply at the single --selection_position "
                         "token. clause_only: apply at per-example main-clause "
                         "token ranges from --position_ranges_json.")
@@ -272,6 +278,12 @@ def setup_context(args) -> Ctx:
     target_lang = args.target_lang or TRANSLATION_TARGETS[source_lang]
     feature_lang = args.feature_lang or source_lang
 
+    # Validate both datasets before loading a model. Fixed feature IDs still
+    # need extraction pairs to compute their signed DIM weights.
+    extract_pairs = load_native_pairs(
+        feature_lang, "extract", args.discovery_data_root)[:args.n_discovery]
+    eval_pairs = load_native_pairs(source_lang, args.split, args.data_root)[:args.n_eval]
+
     tag_bits = [args.intervention, f"l0_{args.l0}"]
     if args.run_tag:
         tag_bits.append(args.run_tag)
@@ -295,8 +307,6 @@ def setup_context(args) -> Ctx:
 
     # Feature discovery uses feature_lang (extract pairs + residual cache).
     # Evaluation uses source_lang (eval pairs + prompt language).
-    extract_pairs = load_native_pairs(feature_lang, "extract", args.data_root)[:args.n_discovery]
-    eval_pairs = load_native_pairs(source_lang, "eval", args.data_root)[:args.n_eval]
 
     if feature_lang != source_lang:
         print(f"\n  CROSS-LINGUAL: features from {feature_lang} applied on {source_lang} prompts")
@@ -390,7 +400,6 @@ def _run_cell(ctx, layer, feature_ids, hook_factory, scope, direction,
         scope=scope,
         single_pos_type=ctx.args.selection_position,
         position_ranges=position_ranges,
-        use_persistent=(scope == "all_pos"),
         scale=scale,
         position_type_label=config_name,
         condition=scope,
