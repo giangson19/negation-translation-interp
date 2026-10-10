@@ -1,30 +1,12 @@
-"""Baseline caching, position resolution, and per-cell intervention evaluation.
-
-Dense and SAE drivers both use load_or_compute_baselines and resolve_positions.
-The SAE driver also uses run_intervention_cell; the dense driver keeps its own
-loop. For each pair, the runner resolves positions, builds and registers a
-hook, generates the translation, removes the hook, and scores the result with
-score_example or score_example_llm. A hook factory supplies the intervention,
-such as a residual shift or an SAE encode/modify/decode operation.
-
-load_or_compute_baselines reads or writes the positive and negative translations
-at the path supplied by the caller. The drivers use:
-    outputs/baselines_cache/<model_slug>/baselines_<src>_to_<tgt>_n<N>.jsonl
-
-resolve_positions supports three scopes:
-    single_pos     One token selected by single_pos_type from the position map.
-    source_region  Source-sentence tokens in [source_start, source_end).
-    clause_only    The example's [start, end) token range from position_ranges.
-                   Missing ranges fall back to source_region.
-"""
+"""Baseline caching, token scopes, and SAE intervention evaluation."""
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Literal
 
-import torch
 from tqdm import tqdm
 
 from negation.common import NativePair, save_jsonl
@@ -63,18 +45,21 @@ def load_or_compute_baselines(
     generate_fn: Callable | None = None,
     desc: str = "Baselines",
 ) -> dict[str, Baselines]:
-    """Load positive and negative baselines, or generate and save them.
-
-    Cache format: JSONL rows {id, pos_baseline, neg_baseline}. If all eval-pair
-    ids are present in the cache, the file is reused as-is.
-
-    `generate_fn(model, tokenizer, ids, device) -> str` defaults to
-    `generate_from_ids`.
-    """
+    """Cache baselines by pair contents, target language, and prompt token IDs."""
     if generate_fn is None:
         generate_fn = generate_from_ids
 
-    eval_ids = {p.id for p in pairs}
+    prompts = {
+        p.id: (make_chat_ids(tokenizer, p.positive, lang=target_lang),
+               make_chat_ids(tokenizer, p.negative, lang=target_lang))
+        for p in pairs
+    }
+    signature = json.dumps([
+        (p.id, p.positive, p.negative, target_lang, prompts[p.id]) for p in pairs
+    ], ensure_ascii=False).encode()
+    digest = hashlib.sha256(signature).hexdigest()[:16]
+    cache_path = cache_path.with_name(f"{cache_path.stem}_{digest}{cache_path.suffix}")
+    eval_ids = set(prompts)
     baselines: dict[str, Baselines] = {}
 
     if cache_path.exists():
@@ -91,8 +76,7 @@ def load_or_compute_baselines(
 
     print(f"  Generating baselines ({len(pairs)} pairs) → {cache_path}")
     for pair in tqdm(pairs, desc=desc, unit="ex"):
-        pos_ids = make_chat_ids(tokenizer, pair.positive, lang=target_lang)
-        neg_ids = make_chat_ids(tokenizer, pair.negative, lang=target_lang)
+        pos_ids, neg_ids = prompts[pair.id]
         baselines[pair.id] = Baselines(
             pos=generate_fn(model, tokenizer, pos_ids, device),
             neg=generate_fn(model, tokenizer, neg_ids, device),
@@ -118,31 +102,23 @@ def resolve_positions(
     position_ranges: dict[str, tuple[int, int]] | None = None,
     pair_negative: str | None = None,
 ) -> list[int] | None:
-    """Return token positions for this pair and scope; None means all positions.
-
-    Args:
-        sent: the input sentence (pair.positive for addition, pair.negative
-            for removal).
-        single_pos_type: pmap key (e.g. "main_verb", "final_source_token")
-            used when scope == "single_pos".
-        position_ranges: {example_id: (start, end)} used when
-            scope == "clause_only". Missing ids fall back to source_region.
-        pair_negative: the negative sentence, passed into `get_position_map`
-            for main_verb alignment when `sent` is the positive.
-
-    Raises:
-        PositionUnresolvable if scope == "single_pos" and single_pos_type is
-        not present in pmap.
-    """
-    if scope == "clause_only" and position_ranges and pair.id in position_ranges:
-        s, e = position_ranges[pair.id]
-        return list(range(int(s), int(e)))
+    """Resolve a scope to prompt positions; invalid clause ranges are errors."""
+    if scope not in VALID_SCOPES:
+        raise ValueError(f"Unknown scope: {scope}")
+    if scope == "clause_only" and (not position_ranges or pair.id not in position_ranges):
+        raise ValueError(f"Missing clause token range for {pair.id}")
 
     pmap = get_position_map(
         tokenizer, sent, target_prefix="",
         lang=target_lang, source_lang=source_lang,
         pair_negative=pair_negative,
     )
+
+    if scope == "clause_only":
+        start, end = position_ranges[pair.id]
+        if not pmap["source_start"] <= start < end <= pmap["source_end"]:
+            raise ValueError(f"Clause token range {(start, end)} is outside the source for {pair.id}")
+        return list(range(start, end))
 
     if scope == "single_pos":
         if single_pos_type is None:
@@ -155,11 +131,7 @@ def resolve_positions(
                 f"pmap has no '{single_pos_type}' for pair {pair.id}")
         return [int(pos)]
 
-    # source_region, or clause_only fallback
-    src_start = pmap.get("source_start", 0)
-    src_end = pmap.get("source_end",
-                       pmap.get("final_source_token", 10) + 1)
-    return list(range(src_start, src_end))
+    return list(range(pmap["source_start"], pmap["source_end"]))
 
 
 def run_intervention_cell(

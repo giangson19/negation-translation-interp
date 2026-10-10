@@ -6,9 +6,7 @@ Supports three SAE families with a unified interface (`encode`, `decode`,
 * Gemma Scope 2 (gemma-3-4b-it) via `sae_lens`.
 * Qwen SAE-Res (Qwen3.5-9B-Base, W64K, L0=100 TopK) via raw `.pt` files
   downloaded from `Qwen/SAE-Res-Qwen3.5-9B-Base-W64K-L0_100`.
-* Llama Scope (meta-llama/Llama-3.1-8B, W32K, JumpReLU, 8x expansion)
-  via raw `.safetensors` from
-  `fnlp/Llama3_1-8B-Base-LXR-8x/Llama3_1-8B-Base-L{layer}R-8x/checkpoints/final.safetensors`.
+* Llama Scope (meta-llama/Llama-3.1-8B, W32K, JumpReLU) via `sae_lens`.
 """
 from __future__ import annotations
 
@@ -45,18 +43,9 @@ class QwenTopKSAE(nn.Module):
         self.register_buffer("_W_dec_rows", W_dec.T.contiguous())     # (d_sae, d_model)
         self.register_buffer("_b_dec", b_dec.contiguous())            # (d_model,)
 
-    class _DecView:
-        """Mimic `sae_lens.SAE.W_dec` so `.W_dec.data[fid]` returns a decoder row."""
-        def __init__(self, tensor: Tensor):
-            self.data = tensor
-
-        @property
-        def shape(self):
-            return self.data.shape
-
     @property
     def W_dec(self):
-        return QwenTopKSAE._DecView(self._W_dec_rows)
+        return self._W_dec_rows
 
     def encode(self, h: Tensor) -> Tensor:
         pre = h @ self._W_enc.T + self._b_enc                         # (..., d_sae)

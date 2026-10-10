@@ -6,7 +6,7 @@ minimal-pair polarity dataset covering four source languages
 `positive` polarity paired with its `negative` counterpart differing
 only in the negation marker on the predicate. Three predicate-disjoint
 splits per language: 150 `extract` (direction estimation), 100 `eval`
-(pin selection / dev), 100 `test` (held-out headline reporting).
+(dev / hyperparameter selection), 100 `test` (held-out evaluation).
 
 ## Layout
 
@@ -14,18 +14,17 @@ splits per language: 150 `extract` (direction estimation), 100 `eval`
 mini-minus-4/
 ├── en/
 │   ├── extract.jsonl   # 150 rows — direction estimation
-│   ├── eval.jsonl      # 100 rows — pin selection / dev
-│   └── test.jsonl      # 100 rows — held-out headline reporting
+│   ├── eval.jsonl      # 100 rows — dev / hyperparameter selection
+│   └── test.jsonl      # 100 rows — held-out evaluation
 ├── vi/  fr/  zh/       # same layout, 150 + 100 + 100 each
 ```
 
 Splits are predicate-disjoint (350 unique predicates per language total).
-All hyperparameters (per-model canonical pin: layer, position, α;
-SAE K=1 feature; dose-response curves) are selected on `eval.jsonl`;
-headline flip / preservation rates are reported on `test.jsonl` at the
-frozen pins. The wider generator audit trail (`raw`, `overflow`,
-`rejected`, `all_valid`) is not shipped — only the three released
-splits are included.
+All hyperparameters (per-model layer, position, α; SAE K=1 feature;
+dose-response curves) are selected on `eval.jsonl`; flip / preservation
+rates are reported on `test.jsonl` with those settings frozen. The wider
+generator audit trail (`raw`, `overflow`, `rejected`, `all_valid`) is not
+shipped — only the three released splits are included.
 
 ## Row schema (JSON Lines, UTF-8)
 
@@ -36,7 +35,7 @@ Every line is a JSON object with the following fields:
 | `positive` | string | source-polarity sentence (single clause) |
 | `negative` | string | negated counterpart (same clause, one marker flipped) |
 | `predicate` | string | the substring inside `positive` that receives the marker |
-| `expected_marker` | string | canonical negator inserted to form `negative` (e.g. `"not"`, `"không"`, `"pas"`, `"不"`) |
+| `expected_marker` | string | negator inserted to form `negative` (e.g. `"not"`, `"không"`, `"pas"`, `"不"`) |
 | `neg_type` | string | negation type, always `"sentential"` in v1 |
 | `regime` | string | generation regime label — one of `"be_modal"`, `"have_do"`, `"verb"`, … |
 | `domain` | string | topical domain of the pair (e.g. `"animals"`, `"transportation"`) |
@@ -80,8 +79,8 @@ def load(split: str, lang: str, root="mini-minus-4"):
         return [json.loads(line) for line in f]
 
 extract_en = load("extract", "en")     # 150 rows — direction estimation
-eval_en    = load("eval",    "en")     # 100 rows — pin selection
-test_en    = load("test",    "en")     # 100 rows — headline reporting
+eval_en    = load("eval",    "en")     # 100 rows — dev / selection
+test_en    = load("test",    "en")     # 100 rows — held-out evaluation
 
 row = eval_en[0]
 print(row["positive"])                 # source-polarity sentence

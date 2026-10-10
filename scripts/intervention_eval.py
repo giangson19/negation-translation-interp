@@ -1,63 +1,13 @@
-"""Unified intervention evaluation for decoder-only models with 4-criteria scoring.
+"""Add or subtract cached CAA directions during translation.
 
-Selects the intervention primitive via ``--mode``:
-
-    add            h' = h + s * d          (addition: pos→neg polarity flip)
-    subtract       h' = h - s * d          (removal: neg→pos polarity flip)
-
-Cross-source transfer is expressed by pointing ``--directions`` at a directions
-file extracted from a *different* language than ``--lang``. Use ``--dir_lang``
-to tag the output dir accordingly.
-
-Position scope defaults to single-position at the direction's own extraction
-label (``--positions``, e.g. main_verb). Use ``--source_region`` to broaden
-to the source span, or ``--position_ranges_json`` for per-example clauses.
-
-Output layout:
-
-    outputs/intervention_eval/<mode>/<model_slug>_<src>[_dir=<dir_lang>]_<pos_tag>/<ts>/
-
-Shared baseline cache at
-``outputs/baselines_cache/{model_slug}/baselines_{src}_to_{tgt}_n{N}.jsonl``.
-
-Usage:
-    # Addition (canonical DIM protocol, mv, single-position)
-    python scripts/intervention_eval.py \\
-        --mode add \\
-        --model google/gemma-3-4b-it \\
-        --directions outputs/activations/gemma-3-4b-it/<ts>/directions_en.pt \\
-        --lang en --layers 10 --positions main_verb --scales 4.0 \\
-        --device cuda:0
-
-    # Subtraction, source-region scope
-    python scripts/intervention_eval.py \\
-        --mode subtract \\
-        --model google/gemma-3-4b-it \\
-        --directions outputs/activations/gemma-3-4b-it/<ts>/directions_en.pt \\
-        --lang en --layers 10 --positions main_verb --scales 4.0 \\
-        --source_region --device cuda:0
-
-    # Cross-source subtraction (EN direction, FR eval)
-    python scripts/intervention_eval.py \\
-        --mode subtract \\
-        --model google/gemma-3-4b-it \\
-        --directions outputs/activations/gemma-3-4b-it/<ts>/directions_en.pt \\
-        --dir_lang en --lang fr --layers 10 --positions main_verb --scales 4.0 \\
-        --source_region --device cuda:0
-
-    # Config-driven multi-lang sweep (FLORES-minus-4 canonical peaks). Loads
-    # model ONCE and sweeps langs in-process; overrides --model/--directions/
-    # --lang/--layers/--positions/--scales with per-lang values from the yaml.
-    python scripts/intervention_eval.py \\
-        --mode add --config configs/flores_peaks.yaml \\
-        --model_key Qwen3.5-9B --device cuda:0 \\
-        --data_root data/flores-minus-4 --output_tag flores --n 500 \\
-        --source_region
+Use --source_region for source-token steering, or --position_ranges_json
+for clause-token ranges. --dir_lang labels cross-language transfer.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -84,10 +34,6 @@ from negation.eval_criteria import (
 )
 
 
-SAVE_EVERY = 5
-REMOVAL_MODES = {"subtract"}
-ADDITION_MODES = {"add"}
-ALL_MODES = ADDITION_MODES | REMOVAL_MODES
 
 
 def _load_directions(path: Path) -> dict:
@@ -132,7 +78,7 @@ def run_eval(
     success is negation disappearing.
     """
     model, tokenizer = bundle.model, bundle.tokenizer
-    addition_mode = mode in ADDITION_MODES
+    addition_mode = mode == "add"
     score_direction = "addition" if addition_mode else "removal"
     use_positive = addition_mode
 
@@ -149,6 +95,8 @@ def run_eval(
             for scale in scales:
                 test_configs.append((layer, pt, scale, key))
 
+    if not test_configs:
+        raise ValueError("No requested layer/position combination exists in the direction file")
     print(f"\n  Testing {len(test_configs)} combos x {len(pairs)} examples "
           f"[mode={mode}, direction={score_direction}]")
 
@@ -184,9 +132,11 @@ def run_eval(
             )
 
             h = decoder_layers[layer].register_forward_hook(hook)
-            chat_ids = make_chat_ids(tokenizer, sent, lang=target_lang)
-            intervened = generate_from_ids(model, tokenizer, chat_ids, device)
-            h.remove()
+            try:
+                chat_ids = make_chat_ids(tokenizer, sent, lang=target_lang)
+                intervened = generate_from_ids(model, tokenizer, chat_ids, device)
+            finally:
+                h.remove()
 
             if use_positive:
                 baseline = bl.pos
@@ -228,8 +178,7 @@ def run_eval(
             combo_results.append(result)
             all_results.append(result.to_dict())
 
-        if len(all_results) % (SAVE_EVERY * len(pairs)) < len(pairs):
-            save_jsonl(ckpt_results, all_results)
+        save_jsonl(ckpt_results, all_results)
 
         agg = aggregate_results(combo_results)
         agg.update({"layer": layer, "position_type": pos_type, "scale": scale,
@@ -248,19 +197,6 @@ def run_eval(
     return summaries, all_results
 
 
-def _pos_tag(source_region: bool) -> str:
-    return "srcregion" if source_region else "singlepos"
-
-
-def _condition_tag(source_region: bool, position_ranges_json: str | None) -> str:
-    """Semantic label for the intervention scope (drives flip composition)."""
-    if position_ranges_json:
-        return "clause_only"
-    if source_region:
-        return "source_region"
-    return "single_pos"
-
-
 def _run_lang(args, bundle, decoder_layers, *,
               lang: str, hf_id: str, directions_path: Path,
               layers: list[int] | None, scales: list[float],
@@ -272,7 +208,9 @@ def _run_lang(args, bundle, decoder_layers, *,
     model_tag = Path(hf_id).name
     dir_lang = args.dir_lang or lang
     target_lang = args.target_lang or TRANSLATION_TARGETS[lang]
-    pos_tag = _pos_tag(args.source_region)
+    condition = _resolve_scope(args.source_region, args.position_ranges_json)
+    pos_tag = {"source_region": "srcregion", "single_pos": "singlepos",
+               "clause_only": "clause_only"}[condition]
 
     # outputs/intervention_eval/<mode>/<model_slug>_<src>[_dir=X]_<pos_tag>/<ts>/
     subdir_parts = [model_tag, lang]
@@ -308,11 +246,15 @@ def _run_lang(args, bundle, decoder_layers, *,
         available_layers = [l for l in available_layers if l in layers]
     test_positions = [p for p in pos_types if p in available_positions]
 
+    if not available_layers or not test_positions:
+        raise ValueError("Requested layers/positions are absent from the direction file")
     print(f"Layers: {available_layers}")
     print(f"Positions: {test_positions}")
     print(f"Scales: {scales}")
 
     pairs = load_native_pairs(lang, args.split, args.data_root)[:args.n]
+    if not pairs:
+        raise ValueError("Evaluation dataset is empty")
     print(f"Eval examples: {len(pairs)}")
 
     model_slug = hf_id.replace("/", "_")
@@ -327,11 +269,11 @@ def _run_lang(args, bundle, decoder_layers, *,
     if args.position_ranges_json:
         raw = json.loads(Path(args.position_ranges_json).read_text())
         position_ranges = {k: (int(v[0]), int(v[1])) for k, v in raw.items()
-                           if not k.startswith("_") and isinstance(v, list)}
+                           if not k.startswith("_") and isinstance(v, list) and len(v) == 2}
         matched = sum(1 for p in pairs if p.id in position_ranges)
-        print(f"Position ranges: loaded {len(position_ranges)}, matched {matched}/{len(pairs)} pairs")
+        if matched != len(pairs):
+            raise ValueError(f"Clause ranges cover {matched}/{len(pairs)} evaluation pairs")
 
-    condition = _condition_tag(args.source_region, args.position_ranges_json)
 
     summaries, _ = run_eval(
         bundle, decoder_layers, pairs, directions,
@@ -373,9 +315,9 @@ def _run_lang(args, bundle, decoder_layers, *,
 def main():
     parser = argparse.ArgumentParser(
         description="Unified direction-based intervention evaluation")
-    parser.add_argument("--mode", type=str, default="add", choices=sorted(ALL_MODES),
+    parser.add_argument("--mode", type=str, default="add", choices=["add", "subtract"],
                         help="Intervention primitive. See module docstring.")
-    # Config-driven mode (multi-lang sweep with pinned peaks)
+    # Config-driven mode (multi-lang sweep)
     parser.add_argument("--config", type=str, default=None,
                         help="YAML with per-(model,lang) peaks. When set, "
                              "--model_key selects the model entry and --langs "
@@ -430,12 +372,8 @@ def main():
                              "Overrides source_region / single-pos for matched ids. "
                              "Ids not in the dict fall back to the default scope.")
     parser.add_argument("--use_llm_judge", action="store_true",
-                        help="Score Criteria 1 (polarity + refusal) via LLM judge "
-                             "(Prompt B, blind to direction). On the LLM path, "
-                             "flip = eligible ∧ main_flip ∧ ¬refusal ∧ no "
-                             "other-clause flip ∧ meaning kept ∧ C2 ∧ C3. Uses "
-                             "Prompt A on the baseline for eligibility. Cached "
-                             "to outputs/llm_judge_cache/.")
+                        help="Judge baseline polarity, intervention polarity, and meaning "
+                             "with Prompt B (enabled by default for FLORES-minus-4).")
     parser.add_argument("--no_llm_judge", action="store_true",
                         help="Force-disable the LLM judge, overriding the "
                              "flores_minus_4 auto-enable. Use for "
@@ -444,6 +382,8 @@ def main():
     parser.add_argument("--judge_model", type=str, default=None,
                         help="Override the model configured in negation.llm_judge.")
     args = parser.parse_args()
+    if args.n < 1 or any(s < 0 or not math.isfinite(s) for s in args.scales):
+        parser.error("--n must be positive and --scales must be finite nonnegative magnitudes")
 
     if args.no_llm_judge:
         args.use_llm_judge = False
@@ -481,7 +421,7 @@ def main():
             peak = entry["langs"][lang]
             _run_lang(args, bundle, decoder_layers,
                       lang=lang, hf_id=hf_id,
-                      directions_path=Path(f"{dir_root}/directions_{lang}.pt"),
+                      directions_path=Path(dir_root) / f"directions_{args.dir_lang or lang}.pt",
                       layers=[int(peak["layer"])],
                       scales=[float(peak["scale"])],
                       pos_types=[peak["position"]])

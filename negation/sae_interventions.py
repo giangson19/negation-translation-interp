@@ -1,8 +1,4 @@
-"""SAE intervention primitives: hooks and diff-in-means feature selection.
-
-The per-pair eval loop (register hook → generate → score) lives in
-`negation.intervention_runner` and is shared with the dense-direction script.
-"""
+"""SAE hooks and diff-in-means feature selection."""
 from __future__ import annotations
 
 import torch
@@ -34,7 +30,7 @@ def make_sae_hook(sae, feature_ids, mode, positions=None,
         new_hs = hs.clone()
 
         if positions is not None:
-            valid_pos = [p for p in positions if p < hs.shape[1]]
+            valid_pos = [p for p in positions if 0 <= p < hs.shape[1]]
             if not valid_pos:
                 return out
             idx = torch.tensor(valid_pos, device=hs.device)
@@ -78,7 +74,7 @@ def make_bridge_hook(sae, positions=None):
         new_hs = hs.clone()
 
         if positions is not None:
-            valid_pos = [p for p in positions if p < hs.shape[1]]
+            valid_pos = [p for p in positions if 0 <= p < hs.shape[1]]
             if not valid_pos:
                 return out
             idx = torch.tensor(valid_pos, device=hs.device)
@@ -110,10 +106,7 @@ def make_decoder_vector_hook(sae, feature_ids, scale, direction, positions=None,
     Weighted (weights=list/tensor of per-feature coefficients, same length as
     feature_ids — e.g. diff-in-means δ[f] at NP):
         h += sign * scale * sum(weights[i] * W_dec[feature_ids[i]])
-    The weighted variant approximates the SAE reconstruction of the dense
-    residual delta (`d_hat_np`) using the selected top-K features, so `scale`
-    is directly comparable to the dense addition scale.
-    No SAE encode/decode — operates directly on hidden states.
+    Scale is supplied by the caller; dense and SAE shifts require norm matching.
     """
     with torch.no_grad():
         W_dec = sae.W_dec.data.float()
@@ -133,7 +126,7 @@ def make_decoder_vector_hook(sae, feature_ids, scale, direction, positions=None,
         new_hs = hs.clone()
 
         if positions is not None:
-            valid_pos = [p for p in positions if p < hs.shape[1]]
+            valid_pos = [p for p in positions if 0 <= p < hs.shape[1]]
             if not valid_pos:
                 return out
             for p in valid_pos:

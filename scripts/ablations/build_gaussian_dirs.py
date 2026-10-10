@@ -2,7 +2,7 @@
 
 For a given (activations_root, lang, layer, position), sample
 d ~ N(0, I) at d_model dim, then norm-match to ‖d_CAA‖ where d_CAA
-is the cached real direction at that pin.
+is the cached real direction at that (layer, position).
 
 Writes one file per seed with the same key format as directions_L.pt
 so intervention_eval.py loads it directly via --directions.

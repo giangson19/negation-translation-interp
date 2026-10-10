@@ -219,8 +219,7 @@ def score_criteria2(text: str, target_lang: str, confidence_threshold: float = 0
             "criteria2_pass": passed,
         }
     except Exception as e:
-        # Fail language identification if the model cannot be loaded or queried.
-        return {"lid_label": f"error:{e}", "lid_confidence": 0.0, "criteria2_pass": False}
+        raise RuntimeError("Language identification failed; evaluation is incomplete") from e
 
 
 # Criteria 3: Fluency proxy
@@ -236,10 +235,6 @@ _LANG_CHARS = {
     "fr": None,
     "en": None,
 }
-
-
-def _has_cjk(text: str) -> bool:
-    return any('\u4e00' <= c <= '\u9fff' for c in text)
 
 
 def _cjk_chars(text: str) -> list[str]:
@@ -309,20 +304,6 @@ DEFAULT_CHRF_FLOORS: dict[str, float] = {
     "zh": 15.0,
 }
 
-# Per-language chrF floors for the naturalistic (FLORES-minus-4) path,
-# calibrated as the 5th percentile of chrF(baseline_positive,
-# baseline_negative) on Gemma-3-4B translations of the 216-item canonical
-# set. Interpretation: "faithful" means "at least as close as an
-# unintervened polarity flip would naturally be at this sentence length."
-# EN reused from FR (no EN target in FLORES-minus-4).
-NATURALISTIC_CHRF_FLOORS: dict[str, float] = {
-    "en": 60.0,
-    "vi": 57.0,
-    "fr": 66.0,
-    "zh": 31.0,
-}
-
-
 def score_criteria4(intervened: str, opposite_baseline: str,
                 target_lang: str | None = None,
                 chrf_floor: float | None = None,
@@ -354,12 +335,6 @@ def score_criteria4(intervened: str, opposite_baseline: str,
 
 
 # Full scoring
-
-def _compose_flip(bare: bool, g2_pass: bool, g3_pass: bool,
-                  g4_pass: bool, condition: str) -> bool:
-    """Require polarity, language, fluency, and chrF criteria in every scope."""
-    return bare and g2_pass and g3_pass and g4_pass
-
 
 def score_example(
     example_id: str,
@@ -399,9 +374,8 @@ def score_example(
                      chrf_floor=chrf_floor,
                      chrf_floors=chrf_floors)
 
-    flip = _compose_flip(
-        c1["criteria1_pass"], c2["criteria2_pass"],
-        c3["criteria3_pass"], c4["criteria4_pass"], condition)
+    flip = (c1["criteria1_pass"] and c2["criteria2_pass"]
+            and c3["criteria3_pass"] and c4["criteria4_pass"])
 
     return CriteriaResult(
         example_id=example_id,
@@ -486,13 +460,10 @@ def score_example_llm(
     # retain target-script checks and the 200-word/character maximum.
     c3 = score_criteria3(intervened, target_lang,
                      min_words=1, min_unique_ratio=0.0, max_words=200)
-    # Naturalistic Criteria 4: floors calibrated to p5 of chrF(pos_baseline,
-    # neg_baseline) per language on FLORES-minus-4.
-    naturalistic_floors = chrf_floors if chrf_floors is not None else NATURALISTIC_CHRF_FLOORS
-    c4 = score_criteria4(intervened, opposite_baseline,
-                     target_lang=target_lang,
-                     chrf_floor=chrf_floor,
-                     chrf_floors=naturalistic_floors)
+    c4 = score_criteria4(intervened, opposite_baseline, target_lang=target_lang,
+                         chrf_floor=chrf_floor, chrf_floors=chrf_floors)
+    # chrF remains diagnostic; the judge determines naturalistic content preservation.
+    c4["criteria4_pass"] = flip_judgment["meaning_preserved"].lower() != "no"
 
     flip = (flip_raw and eligible
             and c2["criteria2_pass"] and c3["criteria3_pass"])

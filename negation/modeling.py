@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from negation.common import TRANSLATE_PROMPT, TRANSLATE_PROMPTS
+from negation.common import TRANSLATE_PROMPTS
 
 
 def _apply_chat_template(tokenizer, messages, **kwargs):
@@ -18,8 +18,8 @@ def _apply_chat_template(tokenizer, messages, **kwargs):
         out = tokenizer.apply_chat_template(messages, **kwargs)
     # Some tokenizers (esp. multimodal/processor-wrapped) return a BatchEncoding
     # or a nested list [[ids]] rather than a flat list[int]. Normalize to list[int].
-    if hasattr(out, "input_ids"):
-        out = out.input_ids
+    if hasattr(out, "get") and "input_ids" in out:
+        out = out["input_ids"]
     if hasattr(out, "tolist"):
         out = out.tolist()
     if isinstance(out, list) and out and isinstance(out[0], list):
@@ -99,7 +99,9 @@ def load_model(model_name_or_path: str, device: str = "cuda:0", torch_dtype: str
 # Prompt construction
 
 def make_prompt(sentence: str, lang: str = "vi") -> str:
-    template = TRANSLATE_PROMPTS.get(lang, TRANSLATE_PROMPT)
+    if lang not in TRANSLATE_PROMPTS:
+        raise ValueError(f"Unsupported target language: {lang}")
+    template = TRANSLATE_PROMPTS[lang]
     return template.format(sentence=sentence)
 
 

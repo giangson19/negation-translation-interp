@@ -1,22 +1,7 @@
-"""Rescore an intervention_eval run with the LLM judge (Prompt B, blind).
+"""Rescore dense results or SAE details with Prompt B.
 
-Reads a results_{lang}.jsonl produced by scripts/intervention_eval.py, adds
-Prompt B judge columns (judge_polarity_B, judge_meaning_preserved, judge_evidence) plus a derived main_flip boolean, and
-rewrites `flip` (the single reported metric on the LLM path) using the judge.
-
-Also requires the source main_clause per example_id. If the run uses a
-NativePair data_root that includes a `main_clause` field (as
-`data/flores-minus-4/{lang}/eval.jsonl` does), pass --data_root.
-Otherwise the source sentence is used as the clause (Prompt B still works,
-just less discriminating on multi-clause sources).
-
-Writes `<stem>_llm_v4.jsonl` alongside the input, plus a `summaries_<lang>_llm_v4.json`.
-
-Usage:
-    python scripts/rescore_intervention_llm.py \\
-        --results outputs/intervention_eval/add/gemma-3-4b-it_vi_srcregion_flores/<ts>/results_vi.jsonl \\
-        --data_root data/flores-minus-4 --lang vi \\
-        --target_lang en
+Writes versioned JSONL beside the input and resumes completed judgments.
+Main-clause annotations come from --data_root and --split.
 """
 from __future__ import annotations
 
@@ -31,7 +16,7 @@ sys.path.insert(0, str(REPO))
 
 from negation.common import load_native_pairs, TRANSLATION_TARGETS
 from negation.eval_criteria import (
-    score_criteria2, score_criteria3, NATURALISTIC_CHRF_FLOORS,
+    score_criteria2, score_criteria3,
 )
 from negation.llm_judge import (
     judge_intervention_flip, derive_flip,
@@ -92,6 +77,11 @@ def rescore(results_path: Path, lang: str, target_lang: str,
           f"(skipping {len(rows) - len(to_do)} already-judged)", flush=True)
 
     mode = "a" if out.exists() else "w"
+    if out.exists() and out.stat().st_size:
+        with out.open("rb+") as f:
+            f.seek(-1, 2)
+            if f.read(1) != b"\n":
+                f.write(b"\n")
     with out.open(mode) as fout:
         for i, r in enumerate(to_do, 1):
             direction = r.get("direction", "addition")
@@ -115,8 +105,7 @@ def rescore(results_path: Path, lang: str, target_lang: str,
             c2 = score_criteria2(intervened, target_lang)
             c3 = score_criteria3(intervened, target_lang,
                              min_words=1, min_unique_ratio=0.0, max_words=200)
-            chrf = float(r.get("chrf_score", 0.0))
-            c4_pass = chrf >= NATURALISTIC_CHRF_FLOORS.get(target_lang, 30.0)
+            c4_pass = flip_j["meaning_preserved"].lower() != "no"
 
             criteria1_pass = eligible and main_flip and not is_refusal
             flip = (flip_raw and eligible

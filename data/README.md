@@ -8,7 +8,7 @@ estimation, `eval` for evaluation).
 
 | Dataset | Construction | Row count (per language) | Purpose |
 |---|---|---|---|
-| [Mini-minus-4](mini-minus-4/) | synthetic minpairs (LLM-generated, template-controlled) | 150 extract + 100 eval + 100 test | Direction estimation + pin selection + held-out headline reporting |
+| [Mini-minus-4](mini-minus-4/) | synthetic minpairs (LLM-generated, template-controlled) | 150 extract + 100 eval + 100 test | Direction estimation + dev tuning + held-out evaluation |
 | [FLORES-minus-4](flores-minus-4/) | naturalistic FLORES-200 sentences (LLM-negated, human-verified) | 216 eval | Generalization test — does a direction learned on minpairs transfer to real sentences? |
 
 Direction estimation for every experiment is performed on the

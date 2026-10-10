@@ -76,10 +76,12 @@ def collect_one_split(
 
             handles = [decoder_layers[li].register_forward_hook(make_hook(li))
                        for li in all_layers]
-            with torch.no_grad():
-                model(input_ids=ids_t)
-            for h in handles:
-                h.remove()
+            try:
+                with torch.no_grad():
+                    model(input_ids=ids_t)
+            finally:
+                for h in handles:
+                    h.remove()
 
             key = f"{pair.id}_{condition}"
             residuals[key] = {}

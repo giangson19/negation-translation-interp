@@ -7,16 +7,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
-NEG_MARKERS = [" không ", " không thể ", " chẳng ", " chả ", " chưa ", " không phải "]
-EN_NEG_MARKERS = [" not ", "n't ", " no ", " never ", " neither ", " nor ", " none ", " nobody ", " nothing ", " nowhere ", "cannot "]
-FR_NEG_MARKERS = [" ne ", " n'", " pas ", " jamais ", " plus ", " rien ", " aucun ", " aucune ", " personne ", " nulle "]
-ZH_NEG_MARKERS = ["不", "没", "没有", "不能", "不可以", "不会", "未", "别", "勿", "无法", "不了"]
-
-TRANSLATE_PROMPT = (
-    "Translate the following sentence into Vietnamese. Only output the translation.\n\n"
-    "Sentence: {sentence}"
-)
-
 TRANSLATE_PROMPTS = {
     "vi": "Translate the following sentence into Vietnamese. Only output the translation.\n\nSentence: {sentence}",
     "fr": "Translate the following sentence into French. Only output the translation.\n\nSentence: {sentence}",
@@ -29,16 +19,6 @@ TRANSLATION_TARGETS = {
     "en": "vi", "vi": "en", "fr": "en", "zh": "en",
     "ru": "en", "hi": "en", "ar": "en", "id": "en",
 }
-
-
-@dataclass
-class Example:
-    id: str
-    pair_type: str
-    positive: str
-    negative: str
-    expected_positive_vi: str
-    expected_negative_vi: str
 
 
 def now_tag() -> str:
@@ -78,19 +58,6 @@ def save_csv(path: Path, rows: list[dict[str, Any]]) -> None:
         writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         writer.writeheader()
         writer.writerows(rows)
-
-
-def contains_negation_marker(text: str, lang: str = "vi") -> bool:
-    if lang == "en":
-        markers = EN_NEG_MARKERS
-    elif lang == "fr":
-        markers = FR_NEG_MARKERS
-    elif lang == "zh":
-        markers = ZH_NEG_MARKERS
-    else:
-        markers = NEG_MARKERS
-    padded = f" {text.strip()} "
-    return any(marker in padded for marker in markers)
 
 
 @dataclass

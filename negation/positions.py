@@ -3,26 +3,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-PROMPT_PREFIX = "Translate the following sentence into Vietnamese. Only output the translation.\n\nSentence: "
-
-PROMPT_PREFIXES = {
-    "vi": "Translate the following sentence into Vietnamese. Only output the translation.\n\nSentence: ",
-    "fr": "Translate the following sentence into French. Only output the translation.\n\nSentence: ",
-    "zh": "Translate the following sentence into Chinese. Only output the translation.\n\nSentence: ",
-    "en": "Translate the following sentence into English. Only output the translation.\n\nSentence: ",
-}
-
-
-def get_prompt_prefix(lang: str = "vi") -> str:
-    return PROMPT_PREFIXES.get(lang, PROMPT_PREFIX)
-
-
-def _apply_chat_template_ids(tokenizer, msgs) -> list[int]:
-    # Gemma/Llama return list[int]; Qwen3.5 returns BatchEncoding (dict).
-    out = tokenizer.apply_chat_template(msgs, add_generation_prompt=True)
-    if hasattr(out, "get") and "input_ids" in out:
-        return list(out["input_ids"])
-    return list(out)
+from negation.modeling import make_chat_ids
 
 
 def token_span_for_source(tokenizer, sentence: str, target_prefix: str = "", lang: str = "vi") -> tuple[list[int], int, int]:
@@ -32,23 +13,21 @@ def token_span_for_source(tokenizer, sentence: str, target_prefix: str = "", lan
     Compare it with an empty-source prompt to locate the source sentence.
     If supplied, target_prefix is appended after the model turn marker.
     """
-    prompt_prefix = get_prompt_prefix(lang)
-    user_content = prompt_prefix + sentence
-    msgs = [{"role": "user", "content": user_content}]
-    full_ids = _apply_chat_template_ids(tokenizer, msgs)
-
-    # Find source span by comparing with prompt that has no sentence.
-    ref_msgs = [{"role": "user", "content": prompt_prefix}]
-    ref_ids = _apply_chat_template_ids(tokenizer, ref_msgs)
+    full_ids = make_chat_ids(tokenizer, sentence, lang=lang)
+    ref_ids = make_chat_ids(tokenizer, "", lang=lang)
+    src_start = 0
+    for a, b in zip(full_ids, ref_ids):
+        if a != b:
+            break
+        src_start += 1
 
     tail_len = 0
-    for i in range(1, min(len(ref_ids), len(full_ids)) + 1):
+    for i in range(1, min(len(ref_ids), len(full_ids)) - src_start + 1):
         if ref_ids[-i] == full_ids[-i]:
             tail_len = i
         else:
             break
 
-    src_start = len(ref_ids) - tail_len
     src_end = len(full_ids) - tail_len
 
     prompt_ids = full_ids

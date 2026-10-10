@@ -1,16 +1,15 @@
 """FLORES-minus-4 MT benchmark: does negation degrade translation?
 
-For each canonical item (216 all-4-lang-verified pairs) we translate the
-source sentence into the requested target language(s) and score with the
-four reporting metrics:
+For each FLORES-minus-4 item (216 pairs per language) we translate the
+source sentence into the requested target language(s) and score with
+four metrics:
 
   1. Preservation — LLM judge (Prompt A). Judge labels the
      hypothesis' main-clause polarity as `affirmative` / `negated` /
      `missing` / `unclear`; preservation = fraction where judge polarity
      matches source polarity (`positive`→`affirmative`,
      `negative`→`negated`). `negation.detection.detect_negation` is kept
-     as an internal QA (regex vs judge agreement) but is not the
-     headline number.
+     as an internal QA (regex vs judge agreement).
   2. COMET-Kiwi — reference-free QE via `Unbabel/wmt22-cometkiwi-da`
      (src, hyp) → scalar ≈ [0, 1]; applies uniformly to pos and neg.
   3. COMET — reference-based DA via `Unbabel/wmt22-comet-da`
@@ -22,9 +21,9 @@ four reporting metrics:
      char_order=6, word_order=0, β=2) against the same `reference` as
      COMET.
 
-Also recorded per row (not headline): `polarity_match` (regex),
-`target_marker_type` (which negator the model used), and the raw
-verdict/evidence from the judge for auditing.
+Also recorded per row: `polarity_match` (regex), `target_marker_type`
+(which negator the model used), and the raw verdict/evidence from the
+judge for auditing.
 
 Notes
 -----
@@ -144,38 +143,6 @@ def score_comet_da_batch(rows: list[dict]) -> list[float | None]:
     return scores
 
 
-def _load_canonical_ids(verified_path: Path) -> set[int]:
-    """Return the set of flores_ids in the canonical 216-item eval set.
-
-    Two accepted layouts:
-      - Directory (`data/flores-minus-4/`) or path to `en/eval.jsonl`:
-        every flores_id present is canonical (release is pre-filtered).
-      - Legacy `verified.jsonl` (top-level LLM `item_passes`): keep passes
-        and intersect with the release en/eval.jsonl if available.
-    """
-    if verified_path.is_dir():
-        p = verified_path / "en" / "eval.jsonl"
-        return {int(json.loads(l)["flores_id"])
-                for l in p.open() if l.strip()}
-    if verified_path.name == "eval.jsonl":
-        return {int(json.loads(l)["flores_id"])
-                for l in verified_path.open() if l.strip()}
-
-    ids: set[int] = set()
-    with verified_path.open() as f:
-        for line in f:
-            d = json.loads(line)
-            if bool(d.get("item_passes")):
-                ids.add(int(d["flores_id"]))
-
-    native_en = REPO_ROOT / "data/flores-minus-4/en/eval.jsonl"
-    if native_en.exists():
-        native_ids = {int(json.loads(l)["flores_id"])
-                      for l in native_en.open() if l.strip()}
-        ids &= native_ids
-    return ids
-
-
 def _load_main_clauses() -> dict[int, str]:
     """Load per-flores_id English main clause text from
     `data/flores-minus-4/en/eval.jsonl`'s `main_clause.text` field.
@@ -192,28 +159,6 @@ def _load_main_clauses() -> dict[int, str]:
             if isinstance(mc, dict) and mc.get("text"):
                 out[int(r["flores_id"])] = mc["text"]
     return out
-
-
-def filter_canonical(mt_dir: Path, verified_path: Path) -> None:
-    """Filter MT baseline files to the canonical 216 all-4-lang-verified ids.
-
-    For each ``outputs/flores_mt/*.jsonl`` that is not already a filtered
-    sibling, write ``<stem>_canonical216.jsonl`` alongside it.
-    """
-    ids = _load_canonical_ids(verified_path)
-    print(f"Canonical flores_ids: {len(ids)}")
-    for src in sorted(mt_dir.glob("*.jsonl")):
-        if src.name.startswith("_") or "canonical" in src.name:
-            continue
-        dst = src.with_name(src.stem + "_canonical216.jsonl")
-        n_in = n_out = 0
-        with src.open() as fi, dst.open("w") as fo:
-            for line in fi:
-                n_in += 1
-                if int(json.loads(line)["flores_id"]) in ids:
-                    fo.write(line)
-                    n_out += 1
-        print(f"{src.name:>32s}  {n_in:>4d} -> {n_out:>4d}  -> {dst.name}")
 
 
 def _load_from_release_dir(root: Path) -> list[dict]:
@@ -327,11 +272,6 @@ def run(args) -> None:
 
     rows = load_dataset_rows(dataset_path)
     print(f"Loaded {len(rows)} items from {dataset_path}")
-    if args.canonical_only:
-        verified_path = Path(args.verified)
-        canonical_ids = _load_canonical_ids(verified_path)
-        rows = [r for r in rows if int(r["flores_id"]) in canonical_ids]
-        print(f"  filtered to canonical-{len(rows)}")
     if args.limit > 0:
         rows = rows[: args.limit]
         print(f"  limited to {len(rows)}")
@@ -684,21 +624,9 @@ def summarize(out_path: Path, qe_floor: float = DEFAULT_QE_FLOOR) -> None:
 
 def main():
     ap = argparse.ArgumentParser()
-    sub = ap.add_subparsers(dest="cmd")
 
-    # `filter_canonical` subcommand: post-hoc filter of *.jsonl outputs to
-    # the canonical 216-item eval subset (all-4-lang verified AND main_clause).
-    filt = sub.add_parser("filter_canonical",
-                          help="Filter outputs/flores_mt/*.jsonl to the "
-                               "canonical 216 all-4-lang flores_ids.")
-    filt.add_argument("--mt_dir", default="outputs/flores_mt")
-    filt.add_argument("--verified", default="data/flores-minus-4",
-                      help="Release dir, en/eval.jsonl, or legacy verified.jsonl.")
-
-    # default (no subcommand) == run
     ap.add_argument("--dataset", default="data/flores-minus-4",
-                    help="Either a release directory (per-lang eval.jsonl) or "
-                         "a legacy flips.jsonl / verified.jsonl file.")
+                    help="Release directory containing per-lang eval.jsonl.")
     ap.add_argument("--model", required=False,
                     help="HF model id, e.g. google/gemma-3-4b-it")
     ap.add_argument("--device", default="cuda:0")
@@ -710,12 +638,6 @@ def main():
     ap.add_argument("--target_langs", default="vi,fr,zh",
                     help="comma-separated ISO codes")
     ap.add_argument("--max_new_tokens", type=int, default=128)
-    ap.add_argument("--canonical_only", action="store_true",
-                    help="Filter input to the canonical 216 all-4-lang "
-                         "flores_ids before generating.")
-    ap.add_argument("--verified", default="data/flores-minus-4",
-                    help="Release dir, en/eval.jsonl, or legacy verified.jsonl. "
-                         "Used with --canonical_only.")
     ap.add_argument("--skip_qe", action="store_true",
                     help="Skip COMET-Kiwi scoring (reference-free QE).")
     ap.add_argument("--skip_comet_da", action="store_true",
@@ -741,12 +663,8 @@ def main():
                     help="Skip generation, just re-print summary from --out")
     args = ap.parse_args()
 
-    if args.cmd == "filter_canonical":
-        filter_canonical(Path(args.mt_dir), Path(args.verified))
-        return
-
     if not args.out:
-        ap.error("--out is required (or use `filter_canonical`)")
+        ap.error("--out is required")
     if not args.summarize_only and not args.model:
         ap.error("--model is required unless --summarize_only")
 

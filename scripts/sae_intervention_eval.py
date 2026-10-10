@@ -1,34 +1,17 @@
-"""SAE intervention evaluation: diff-in-means feature selection, grid over K x scope x intervention.
+"""Select SAE features on extraction pairs and steer held-out translations.
 
-Intervention families:
-    multiply           feats[fids] *= s        (s in [0, inf); s<1 removal, s>1 addition)
-    clamp              feats[fids] = target    (target in {pos_mean, neg_mean})
-    dec_vec            h += s * sum(W_dec[fids])                     (signed scale)
-    dec_vec_weighted   h += s * sum(delta_f * W_dec[fids])           (signed scale)
-
-Usage:
-    # DIM K-sweep at source-region, dec_vec_weighted
-    python scripts/sae_intervention_eval.py --device cuda:0 \\
-        --intervention dec_vec_weighted --scales -4 4 \\
-        --selection dim --layers 4 7 8 10 --k_values 10 30 100
-
-    # K=1 single-feature hunt with a fixed feature list
-    python scripts/sae_intervention_eval.py --device cuda:0 \\
-        --intervention dec_vec_weighted --scales -13 13 \\
-        --selection dim --layers 7 --feature_ids_json configs/k1_gemma4b_L7.json
-
-    # Cross-lingual K=1 transfer: features from EN, applied on VI
-    python scripts/sae_intervention_eval.py --device cuda:0 \\
-        --intervention dec_vec_weighted --scales -13 13 \\
-        --selection dim --layers 7 --feature_ids_json configs/k1_gemma4b_L7.json \\
-        --feature_lang en --source_lang vi
+For paper runs, use dec_vec_weighted with signed, norm-matched scales and
+--selection_position main_verb. --feature_lang fixes the discovery language;
+--data_root and --split select evaluation data.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 import sys
+from types import SimpleNamespace
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -97,7 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p.add_argument("--selection", nargs="+", default=["dim"], choices=["dim"],
                    help="Only diff-in-means (DIM) selection is supported.")
-    p.add_argument("--selection_position", default="final_source_token",
+    p.add_argument("--selection_position", default="main_verb",
                    choices=["final_source_token", "main_verb"],
                    help="Position at which SAE activations are read for feature "
                         "selection (also used as anchor for scope=single_pos).")
@@ -133,6 +116,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def validate_args(args) -> None:
+    if args.n_discovery < 1 or args.n_eval < 1 or any(k < 1 for k in args.k_values):
+        raise SystemExit("Discovery/evaluation counts and K values must be positive")
+    if args.scales and any(not math.isfinite(s) for s in args.scales):
+        raise SystemExit("Scales must be finite")
+    if "clause_only" in args.scopes and not args.position_ranges_json:
+        raise SystemExit("--scopes clause_only requires --position_ranges_json")
     if args.intervention == "multiply":
         if not args.scales:
             raise SystemExit("--intervention multiply requires --scales (e.g. 0 2 4 6)")
@@ -267,13 +256,7 @@ def build_hook_factory(ctx, args, sae, feature_ids, param, layer: int):
     raise ValueError(args.intervention)
 
 
-class Ctx:
-    def __init__(self, **kw):
-        for k, v in kw.items():
-            setattr(self, k, v)
-
-
-def setup_context(args) -> Ctx:
+def setup_context(args) -> SimpleNamespace:
     source_lang = args.source_lang
     target_lang = args.target_lang or TRANSLATION_TARGETS[source_lang]
     feature_lang = args.feature_lang or source_lang
@@ -284,6 +267,8 @@ def setup_context(args) -> Ctx:
         feature_lang, "extract", args.discovery_data_root)[:args.n_discovery]
     eval_pairs = load_native_pairs(source_lang, args.split, args.data_root)[:args.n_eval]
 
+    if not extract_pairs or not eval_pairs:
+        raise ValueError("Discovery and evaluation datasets must both contain pairs")
     tag_bits = [args.intervention, f"l0_{args.l0}"]
     if args.run_tag:
         tag_bits.append(args.run_tag)
@@ -304,9 +289,6 @@ def setup_context(args) -> Ctx:
     bundle = load_model(args.model, device=args.device)
     model, tokenizer = bundle.model, bundle.tokenizer
     decoder_layers = get_decoder_layers(model)
-
-    # Feature discovery uses feature_lang (extract pairs + residual cache).
-    # Evaluation uses source_lang (eval pairs + prompt language).
 
     if feature_lang != source_lang:
         print(f"\n  CROSS-LINGUAL: features from {feature_lang} applied on {source_lang} prompts")
@@ -334,7 +316,7 @@ def setup_context(args) -> Ctx:
         eval_pairs, target_lang, cache_path,
     )
 
-    return Ctx(
+    return SimpleNamespace(
         args=args, out_dir=out_dir,
         model=model, tokenizer=tokenizer, decoder_layers=decoder_layers,
         device=args.device,
@@ -346,7 +328,7 @@ def setup_context(args) -> Ctx:
     )
 
 
-def run_selection(method: str, ctx: Ctx, sae, layer: int, top_k: int):
+def run_selection(method: str, ctx: SimpleNamespace, sae, layer: int, top_k: int):
     if method != "dim":
         raise ValueError(f"Unsupported selection method: {method}")
     return select_features_dim(
@@ -361,8 +343,7 @@ def run_selection(method: str, ctx: Ctx, sae, layer: int, top_k: int):
 
 
 def make_row(width, layer, method, scope, k, intervention, param_label,
-             direction, agg, selection_position: str = "final_source_token",
-             extra: dict | None = None) -> dict:
+             direction, agg, selection_position: str = "main_verb") -> dict:
     row = {
         "width": width, "layer": layer, "method": method,
         "select_pos": selection_position,
@@ -372,8 +353,6 @@ def make_row(width, layer, method, scope, k, intervention, param_label,
         "flip": round(agg.get("flip_rate", 0), 1),
         "chrf": round(agg.get("mean_chrf", 0), 1),
     }
-    if extra:
-        row.update(extra)
     return row
 
 
@@ -387,9 +366,9 @@ def unique_k_values(k_values, n_features):
         yield k_eff
 
 
-def _run_cell(ctx, layer, feature_ids, hook_factory, scope, direction,
+def _run_cell(ctx, layer, hook_factory, scope, direction,
               config_name, scale, position_ranges):
-    """Thin wrapper over run_intervention_cell with SAE defaults."""
+    """Evaluate one SAE configuration."""
     return run_intervention_cell(
         model=ctx.model, tokenizer=ctx.tokenizer,
         decoder_layers=ctx.decoder_layers, device=ctx.device,
@@ -427,8 +406,8 @@ def main():
         position_ranges = {k: (int(v[0]), int(v[1])) for k, v in raw.items()
                            if isinstance(v, (list, tuple)) and len(v) == 2}
         matched = sum(1 for p in ctx.eval_pairs if p.id in position_ranges)
-        print(f"\n  Position ranges: loaded {len(position_ranges)}, "
-              f"matched {matched}/{len(ctx.eval_pairs)} eval pairs")
+        if "clause_only" in args.scopes and matched != len(ctx.eval_pairs):
+            raise ValueError(f"Clause ranges cover {matched}/{len(ctx.eval_pairs)} evaluation pairs")
     if "clause_only" in args.scopes and position_ranges is None:
         raise SystemExit("--scopes clause_only requires --position_ranges_json")
 
@@ -447,9 +426,9 @@ def main():
                     def bridge_factory(positions=None):
                         return make_bridge_hook(sae, positions=positions)
                     agg, _ = _run_cell(
-                        ctx, layer, feature_ids=[], hook_factory=bridge_factory,
+                        ctx, layer, hook_factory=bridge_factory,
                         scope=scope, direction="removal",
-                        config_name=f"bridge_{scope}", scale=None,
+                        config_name=f"{width}_bridge_{scope}", scale=None,
                         position_ranges=position_ranges,
                     )
                     all_summary.append(make_row(
@@ -492,10 +471,10 @@ def main():
                             factory = build_hook_factory(ctx, args, sae, fids_k, param, layer)
 
                             agg, results = _run_cell(
-                                ctx, layer, feature_ids=fids_k,
+                                ctx, layer,
                                 hook_factory=factory, scope=scope,
                                 direction=direction,
-                                config_name=f"{method}_K{k}_{scope}_{args.intervention}_{param_label}",
+                                config_name=f"{width}_{method}_K{k}_{scope}_{args.intervention}_{param_label}",
                                 scale=param.get("scale"),
                                 position_ranges=position_ranges,
                             )
@@ -517,10 +496,10 @@ def main():
                                 rand_factory = build_hook_factory(
                                     ctx, args, sae, rand_fids, param, layer)
                                 agg_r, results_r = _run_cell(
-                                    ctx, layer, feature_ids=rand_fids,
+                                    ctx, layer,
                                     hook_factory=rand_factory, scope=scope,
                                     direction=direction,
-                                    config_name=f"random_{method}_K{k}_{scope}_{args.intervention}_{param_label}",
+                                    config_name=f"{width}_random_{method}_K{k}_{scope}_{args.intervention}_{param_label}",
                                     scale=param.get("scale"),
                                     position_ranges=position_ranges,
                                 )

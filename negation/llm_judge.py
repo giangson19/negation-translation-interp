@@ -27,7 +27,6 @@ import hashlib
 import json
 import os
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -87,11 +86,11 @@ class _Cache:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._map: dict[str, dict] = {}
         if self.path.exists():
-            for line in self.path.open():
+            for line in self.path.read_text().splitlines():
                 try:
                     r = json.loads(line)
                     self._map[r["_key"]] = r["result"]
-                except Exception:
+                except (json.JSONDecodeError, KeyError, TypeError):
                     continue
 
     def get(self, key: str):
@@ -125,17 +124,11 @@ def _is_gpt5_family(model: str) -> bool:
 
 def _call(system: str, user: str, model: str, max_tokens: int = 400,
           n_retries: int = 3) -> dict:
-    """One JSON call; parse & return dict, or {"_error": ...}.
-
-    Model-aware:
-      - GPT-4.x: temperature=0, max_tokens
-      - GPT-5.x (incl. luna/terra): no temperature (only default=1 allowed),
-        max_completion_tokens. Doubles the token budget on parse failure.
-    """
+    """Retry JSON calls; increase the completion budget for reasoning models."""
     client = _client()
     last_err = None
     is_g5 = _is_gpt5_family(model)
-    budgets = [max_tokens, max_tokens * 2] if is_g5 else [max_tokens] * n_retries
+    budgets = [max_tokens * (2 ** i if is_g5 else 1) for i in range(n_retries)]
     for attempt, budget in enumerate(budgets):
         try:
             kwargs = dict(
@@ -153,7 +146,10 @@ def _call(system: str, user: str, model: str, max_tokens: int = 400,
                 kwargs["max_tokens"] = budget
             resp = client.chat.completions.create(**kwargs)
             content = resp.choices[0].message.content or ""
-            return json.loads(content)
+            result = json.loads(content)
+            if not isinstance(result, dict):
+                raise ValueError("Judge response must be a JSON object")
+            return result
         except Exception as e:
             last_err = e
             time.sleep(1.5 * (attempt + 1))
@@ -230,6 +226,12 @@ def judge_polarity_preservation(
     user = _prompt_a_user(source, main_clause, src_pol, tgt_name, hypothesis,
                           source_lang=src_name)
     result = _call(_PROMPT_A_SYSTEM, user, model)
+    if "_error" in result:
+        raise RuntimeError(f"Judge failed: {result['_error']}")
+    if result.get("main_clause_polarity", "").lower() not in {
+        "negated", "affirmative", "missing", "unclear"
+    }:
+        raise ValueError("Invalid or missing judge field: main_clause_polarity")
     cache.put(key, payload, result)
     return result
 
@@ -305,29 +307,12 @@ def judge_intervention_flip(
         return hit
     user = _prompt_b_user(source, main_clause, tgt_name, baseline, intervened)
     result = _call(_PROMPT_B_SYSTEM, user, model)
+    derive_flip(result, "addition")  # Validate before caching.
     cache.put(key, payload, result)
     return result
 
 
 # Scoring helpers from Prompt B output
-
-@dataclass
-class FlipJudgment:
-    """Structured view of a Prompt B result, plus derived flip flags."""
-    polarity_B: str          # "negated"|"affirmative"|"missing"|"unclear"
-    meaning_preserved: str   # "yes"|"partly"|"no"
-    evidence: str
-    main_flip: bool          # polarity_B matches TARGET polarity for direction
-    flip: bool               # main_flip AND meaning != "no"
-    eligible: bool           # baseline_polarity matched expected pre-polarity
-
-
-def _as_int(value, default: int = 0) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
-
 
 def derive_flip(judgment: dict, direction: str) -> tuple[bool, bool]:
     """Compute (main_flip, flip) from a Prompt B result.
@@ -340,9 +325,19 @@ def derive_flip(judgment: dict, direction: str) -> tuple[bool, bool]:
     The caller in eval_criteria.py further requires
     eligibility ∧ C2 ∧ C3 before recording it on CriteriaResult.
     """
+    if direction not in {"addition", "removal"}:
+        raise ValueError(f"Unknown intervention direction: {direction}")
+    if "_error" in judgment:
+        raise RuntimeError(f"Judge failed: {judgment['_error']}")
+    polarities = {"affirmative", "negated", "missing", "unclear"}
+    for field in ("main_clause_polarity_A", "main_clause_polarity_B"):
+        if str(judgment.get(field, "")).lower() not in polarities:
+            raise ValueError(f"Invalid or missing judge field: {field}")
+    meaning = str(judgment.get("meaning_preserved", "")).lower()
+    if meaning not in {"yes", "partly", "partial", "no"}:
+        raise ValueError("Invalid or missing judge field: meaning_preserved")
     target_pol = "negated" if direction == "addition" else "affirmative"
     polarity_B = (judgment.get("main_clause_polarity_B") or "").lower()
-    meaning = (judgment.get("meaning_preserved") or "").lower()
     main_flip = polarity_B == target_pol
     flip = main_flip and meaning != "no"
     return main_flip, flip
