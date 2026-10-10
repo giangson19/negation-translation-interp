@@ -4,7 +4,7 @@ Code and datasets for *"Not" Is Not Lost In Translation*.
 
 ## Setup
 
-Python 3.10:
+With Python 3.10, install dependencies with:
 
 ```bash
 pip install -r requirements.txt
@@ -12,6 +12,9 @@ pip install -r requirements.txt
 
 For Qwen3.5-9B, install `requirements-qwen3.5.txt` in a separate environment
 instead. LLM evaluation requires `OPENAI_API_KEY`.
+
+Examples below use Gemma-3-4B. Run them from this directory and change the
+model and arguments as needed.
 
 ## Data
 
@@ -24,8 +27,7 @@ RU/HI/AR/ID each have 100 test pairs.
 [FLORES-minus-4](data/README.md#flores-minus-4) contains naturalistic evaluation pairs
 for EN/VI/FR/ZH. Directions and features are transferred from Mini-minus-4.
 
-The translation settings are EN→VI and {VI,FR,ZH,RU,HI,AR,ID}→EN.
-The commands below use Gemma-3-4B. Run them from this directory.
+The translation settings are EN→VI and VI/FR/ZH/RU/HI/AR/ID→EN.
 
 ## Contrastive Activation Addition (CAA)
 
@@ -55,15 +57,12 @@ stores activations. `main_verb` = negated predicate (NP);
 
 ### Intervention evaluation
 
-Both CAA and SAE interventions use $h'_t = h_t + \alpha d$: positive
-$\alpha$ adds negation and negative $\alpha$ removes it. The CAA command
-expresses the sign with `--mode add` or `--mode subtract` and takes
-$|\alpha|$ through `--scales`; the SAE command takes signed coefficients
-directly through `--scales`. On Mini-minus-4, interventions cover all
-source-sentence tokens, excluding instructions and generated output.
+Both methods modify activations as $h'_t = h_t + \alpha d$. Positive
+$\alpha$ adds negation; negative $\alpha$ removes it. CAA uses `--mode` for
+the sign and `--scales` for $|\alpha|$; SAE takes signed values through
+`--scales`. On Mini-minus-4, interventions apply to source tokens only.
 
-Sweep layer-position pairs and $|\alpha| \in \{2,4,6\}$ on the EN evaluation
-set, for both addition and removal:
+Example EN evaluation sweep:
 
 ```bash
 for mode in add subtract; do
@@ -76,25 +75,6 @@ for mode in add subtract; do
         --source_region --device cuda:0 --output_root outputs
 done
 ```
-
-Omitting `--layers` evaluates all layers in the direction file. Select one
-layer-position pair on EN, then select addition and removal coefficients
-on each language's evaluation set with that pair fixed. Evaluate the chosen
-settings on `test`. For example, an EN addition run at L10/NP with $\alpha=2$ is:
-
-```bash
-python scripts/intervention_eval.py \
-    --model google/gemma-3-4b-it --mode add \
-    --directions "$ACT_DIR/directions_en.pt" \
-    --lang en --target_lang vi --layers 10 --positions main_verb --scales 2 \
-    --data_root data/mini-minus-4 --split test --n 100 \
-    --source_region --device cuda:0 --output_root outputs
-```
-
-For cross-lingual intervention transfer among EN/VI/FR/ZH, keep the selected
-layer and extraction position fixed and vary the direction and evaluation
-languages. Applying the EN direction to VI→EN translation uses
-`directions_en.pt` with `--lang vi --target_lang en --dir_lang en`.
 
 ## Causal intervention with sparse features
 
@@ -110,7 +90,7 @@ EN-selected $K=1$ features and norm-matched coefficients:
 | Qwen3.5-9B | L10 / 43677 | `configs/sae_k1_Qwen3.5-9B.json` | 11.70 |
 | Llama-3.1-8B-Instruct | L13 / 12611 | `configs/sae_k1_Llama-3.1-8B-Instruct.json` | 32.71 |
 
-Evaluate Gemma's fixed feature on the EN test set:
+Example command using Gemma's EN-selected feature on the EN test set:
 
 ```bash
 python scripts/sae_intervention_eval.py \
@@ -125,9 +105,9 @@ python scripts/sae_intervention_eval.py \
     --device cuda:0 --output_root outputs
 ```
 
-For transfer, change `--source_lang` and `--target_lang`, retaining
-`--feature_lang en`, the feature file, and the coefficients. Discovery data
-are still required to compute $\delta_f$ for fixed features.
+For example, set `--feature_lang en` to use the EN-selected feature on another
+source language. Set `--source_lang` and `--target_lang` for the translation
+direction. The discovery set supplies $\delta_f$, including for fixed features.
 
 For top-$K$ selection by $\delta_f$, replace `--feature_ids_json` with
 `--k_values`. Supply norm-matched coefficients for each layer/$K$ combination;
@@ -137,21 +117,13 @@ the driver does not calculate them.
 
 ### Unseen languages
 
-For RU/HI/AR/ID, retain the EN-derived CAA direction or EN-selected SAE feature
-and its selected coefficient. Evaluate each language's Mini-minus-4 `test`
-split with English as the translation target. For example, RU uses
+RU/HI/AR/ID are evaluated with English as the target. For example, RU uses
 `--lang ru --target_lang en --dir_lang en` in the CAA command, or
 `--source_lang ru --target_lang en --feature_lang en` in the SAE command.
 
 ### Naturalistic sentences (FLORES-minus-4)
 
-FLORES interventions cover only the main clause. `--position_ranges_json`
-expects `{example_id: [start_token, end_token]}`, with an exclusive end,
-in the full translation prompt. Range files must match the model, source
-language, translation target, and source polarity. The range builder is not
-yet included in this release.
-
-With a range file for positive EN sources, CAA addition is:
+Example CAA addition command for EN→VI:
 
 ```bash
 python scripts/intervention_eval.py \
@@ -165,7 +137,7 @@ python scripts/intervention_eval.py \
     --device cuda:0 --output_root outputs
 ```
 
-SAE addition with the fixed EN feature is:
+Example SAE addition command for EN→VI:
 
 ```bash
 python scripts/sae_intervention_eval.py \
@@ -181,25 +153,10 @@ python scripts/sae_intervention_eval.py \
     --device cuda:0 --output_root outputs
 ```
 
-Run removal separately with ranges for negative sources: use `--mode subtract`
-for CAA and `--scales -14` for this SAE feature. Each run accepts one range file.
 
-CAA runs include LLM evaluation. Rescore SAE outputs after generation:
+## Random direction control
 
-```bash
-python scripts/rescore_intervention_llm.py \
-    --results path/to/sae_run/details.jsonl \
-    --lang en --target_lang vi \
-    --data_root data/flores-minus-4 --split eval \
-    --judge_model gpt-5.6-terra
-```
-
-The judge checks baseline polarity, intervention polarity, and meaning
-preservation. Outputs: `details_llm_v4.jsonl` and `summaries_en_llm_v4.json`.
-
-## Gaussian direction control
-
-Generate five Gaussian directions with the same norm as the CAA direction:
+Example command to generate five random directions matched to the CAA norm:
 
 ```bash
 python scripts/ablations/build_gaussian_dirs.py \
@@ -209,15 +166,12 @@ python scripts/ablations/build_gaussian_dirs.py \
     --out_dir outputs/controls/gaussian/gemma-3-4b-it/L10
 ```
 
-Replace `--directions` in the CAA evaluation command with each generated
-`directions_en_gauss_seed0000.pt` through `0004`. Keep the layer, extraction
-position, coefficient, intervention scope, and test set fixed. Report the
-median flip rate across seeds for each addition/removal condition.
+Use the generated `directions_en_gauss_seed0000.pt` to `0004` as the
+`--directions` input to `intervention_eval.py`.
 
 ## Probing
 
-Within-language probing and cross-lingual probe transfer use the cached
-extraction and evaluation residuals:
+Example probing commands:
 
 ```bash
 python scripts/probing.py within \
