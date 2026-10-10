@@ -121,16 +121,7 @@ def _collect_sae_acts(sae, model, tokenizer, decoder_layers, device,
                        layer, pairs, target_lang, source_lang,
                        select_position, residual_cache=None,
                        desc="collect"):
-    """Return (neg_acts, pos_acts), each [N, F] SAE-encoded activations at
-    (layer, select_position) for the negative and positive prompts.
-
-    Fast path — if `residual_cache` is provided (dict keyed by
-    `{pair.id}_{positive|negative}` → {`layer_{L}_{pos}`: tensor}):
-        look up cached residuals, stack, and batch-encode through the SAE
-        in a single call. No model forward passes.
-
-    Slow path — install a per-layer capture hook and forward each prompt.
-    """
+    """Collect SAE activations for positive and negative prompts."""
     if residual_cache is not None:
         key = f"layer_{layer}_{select_position}"
         missing = [p.id for p in pairs

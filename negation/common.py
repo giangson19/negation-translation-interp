@@ -28,8 +28,7 @@ def now_tag() -> str:
 def make_output_dir(experiment_name: str, model_tag: str = "", root: str = "outputs") -> Path:
     """Create timestamped output directory.
 
-    Structure: outputs/<experiment_name>/<model_tag>/<timestamp>/
-    If model_tag is empty: outputs/<experiment_name>/<timestamp>/
+    Optionally includes a model tag below the experiment directory.
     """
     parts = [root, experiment_name]
     if model_tag:
