@@ -1,9 +1,4 @@
-"""Select SAE features on extraction pairs and steer held-out translations.
-
-For paper runs, use dec_vec_weighted with signed, norm-matched scales and
---selection_position main_verb. --feature_lang fixes the discovery language;
---data_root and --split select evaluation data.
-"""
+"""Select SAE features and evaluate interventions during translation."""
 from __future__ import annotations
 
 import argparse
@@ -151,7 +146,7 @@ def iter_intervention_params(args):
 
 
 def infer_direction(intervention: str, param: dict) -> str:
-    """Removal vs addition, derived from the parameter."""
+    """Return the polarity change implied by the signed scale."""
     if intervention == "multiply":
         return "removal" if param["scale"] < 1.0 else "addition"
     if intervention == "clamp":
@@ -165,11 +160,7 @@ def compute_clamp_targets(
     ctx, sae, layer: int, feature_ids: list[int], target: str,
     select_position: str = "final_source_token",
 ) -> dict[int, float]:
-    """Mean activation of each feature at `select_position` on the target-polarity
-    extract pairs.
-
-    target='pos_mean' -> collect from positive sentences; 'neg_mean' -> negative.
-    """
+    """Compute feature means on positive or negative extraction sentences."""
     src_polarity = "positive" if target == "pos_mean" else "negative"
     capture = {}
 

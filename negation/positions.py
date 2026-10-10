@@ -1,4 +1,4 @@
-"""Find source spans, negation markers, and predicate positions in translation prompts."""
+"""Locate source spans, negation markers, and predicate positions in prompts."""
 from __future__ import annotations
 
 from typing import Optional
@@ -7,12 +7,7 @@ from negation.modeling import make_chat_ids
 
 
 def token_span_for_source(tokenizer, sentence: str, target_prefix: str = "", lang: str = "vi") -> tuple[list[int], int, int]:
-    """Return chat-template token IDs and the source span [src_start, src_end).
-
-    The chat template keeps the prompt in the format the model expects.
-    Compare it with an empty-source prompt to locate the source sentence.
-    If supplied, target_prefix is appended after the model turn marker.
-    """
+    """Return prompt token IDs and the source span."""
     full_ids = make_chat_ids(tokenizer, sentence, lang=lang)
     ref_ids = make_chat_ids(tokenizer, "", lang=lang)
     src_start = 0
@@ -56,11 +51,7 @@ _CJK_NEG_LANGS = {"zh"}
 
 
 def _neg_match_word_level(tok_txt: str, targets: tuple[str, ...]) -> bool:
-    """Match a whole negator or a contraction after stripping whitespace.
-
-    Accepts exact matches such as "ne", "pas", "not", and "không", French
-    elisions such as "n'annote", and English contractions ending in "n't".
-    """
+    """Match a token against word-level negation markers."""
     stripped = tok_txt.strip().lower()
     if not stripped:
         return False
@@ -76,15 +67,7 @@ def _neg_match_word_level(tok_txt: str, targets: tuple[str, ...]) -> bool:
 
 
 def find_negation_token_pos(tokenizer, prompt_ids: list[int], src_start: int, src_end: int, source_lang: str = "en") -> Optional[int]:
-    """Find the position of the negation token in the source span.
-
-    For EN/VI/FR, match whole tokens or elisions to avoid finding "ne" in
-    "ligne" or "pas" in "passage". French "n'annote" may split into
-    [' n', "'", 'ann', ...]; checking the next token catches this case.
-    Return the apostrophe position so predicate lookup starts after it.
-    For ZH, match within tokens because a negator and predicate can share
-    one token, as in 不高 or 不好.
-    """
+    """Find a negation marker within the source span."""
     targets = SOURCE_NEG_TOKENS.get(source_lang, ("not", "n't", "cannot"))
     word_level = source_lang in _WORD_LEVEL_LANGS
     for i in range(src_start, src_end):
@@ -106,10 +89,7 @@ def find_negation_token_pos(tokenizer, prompt_ids: list[int], src_start: int, sr
 
 
 def _cjk_neg_token_has_verb(tokenizer, prompt_ids: list[int], pos: int, targets: tuple[str, ...]) -> bool:
-    """Check for content after a negator in the same token, as in "不高".
-
-    This identifies tokens that may contain both the negator and predicate.
-    """
+    """Check whether a CJK token contains text after its negator."""
     tok_txt = tokenizer.decode([prompt_ids[pos]])
     for t in targets:
         idx = tok_txt.find(t)
@@ -123,12 +103,7 @@ def _cjk_neg_token_has_verb(tokenizer, prompt_ids: list[int], pos: int, targets:
 
 
 def find_main_verb_pos(tokenizer, prompt_ids: list[int], src_start: int, src_end: int, neg_pos: Optional[int], source_lang: str = "en") -> Optional[int]:
-    """Find the first alphabetic token after negation, or from source start.
-
-    If that search finds nothing, check whether the CJK negation token also
-    contains the predicate (for example, "不高"). In that case, return the
-    negation token's position so its residual can serve as the verb residual.
-    """
+    """Find the main predicate token, accounting for merged CJK negators."""
     start = (neg_pos + 1) if neg_pos is not None else src_start
     for i in range(start, src_end):
         tok_txt = tokenizer.decode([prompt_ids[i]]).strip().lower()
@@ -143,12 +118,7 @@ def find_main_verb_pos(tokenizer, prompt_ids: list[int], src_start: int, src_end
 
 
 def _find_token_in_span(tokenizer, prompt_ids: list[int], src_start: int, src_end: int, token_text: str) -> Optional[int]:
-    """Find a source token matching token_text, preferring an exact match.
-
-    If no exact match exists, accept a prefix of at least two characters.
-    This handles tokenization differences between paired sentences: negative
-    "écoute" may be one token while the positive uses [" éc", "oute"].
-    """
+    """Find a matching token within the source span."""
     target = token_text.strip().lower()
     if not target:
         return None
@@ -168,21 +138,7 @@ def _find_token_in_span(tokenizer, prompt_ids: list[int], src_start: int, src_en
 
 def get_position_map(tokenizer, sentence: str, target_prefix: str = "", lang: str = "vi", source_lang: str = "en",
                      pair_negative: Optional[str] = None) -> dict[str, int | list[int] | None]:
-    """Build a map of semantic positions for a source sentence.
-
-    Args:
-        lang: target language (determines prompt prefix / translation direction)
-        source_lang: source language (determines which negation tokens to look for)
-        pair_negative: the paired negative sentence. When processing a positive
-            sentence (no negation marker found), the verb is identified from the
-            negative sentence and then located in the positive sentence's token
-            stream.  This avoids the fallback of picking the first alphabetic
-            token, which would land on the subject rather than the verb.
-
-    Returns dict with keys:
-        prompt_ids, source_start, source_end,
-        negation_token, main_verb, final_source_token, last_source_before_generation
-    """
+    """Return prompt IDs and semantic token positions for a sentence."""
     prompt_ids, src_start, src_end = token_span_for_source(tokenizer, sentence, target_prefix, lang=lang)
     neg_pos = find_negation_token_pos(tokenizer, prompt_ids, src_start, src_end, source_lang=source_lang)
     main_verb_pos = find_main_verb_pos(tokenizer, prompt_ids, src_start, src_end, neg_pos, source_lang=source_lang)

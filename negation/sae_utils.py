@@ -1,13 +1,4 @@
-"""Load Gemma, Qwen, and Llama sparse autoencoders.
-
-Supports three SAE families with a unified interface (`encode`, `decode`,
-`W_dec.data` shaped `[d_sae, d_model]`):
-
-* Gemma Scope 2 (gemma-3-4b-it) via `sae_lens`.
-* Qwen SAE-Res (Qwen3.5-9B-Base, W64K, L0=100 TopK) via raw `.pt` files
-  downloaded from `Qwen/SAE-Res-Qwen3.5-9B-Base-W64K-L0_100`.
-* Llama Scope (meta-llama/Llama-3.1-8B, W32K, JumpReLU) via `sae_lens`.
-"""
+"""Load Gemma, Qwen, and Llama sparse autoencoders."""
 from __future__ import annotations
 
 import torch
@@ -27,12 +18,7 @@ LLAMA_SAE_RELEASE = "llama_scope_lxr_8x"
 
 
 class QwenTopKSAE(nn.Module):
-    """Adapter wrapping Qwen SAE-Res raw tensors to the sae_lens interface.
-
-    Qwen SAE stores `W_dec` as `(d_model, d_sae)` (col-vector-per-feature).
-    We expose `.W_dec.data` as `(d_sae, d_model)` (row-vector-per-feature)
-    to match the sae_lens convention that the rest of this codebase uses.
-    """
+    """Adapter for the raw Qwen SAE-Res weights."""
 
     def __init__(self, W_enc: Tensor, b_enc: Tensor, W_dec: Tensor,
                  b_dec: Tensor, topk: int = QWEN_SAE_TOPK):
@@ -75,22 +61,7 @@ def _load_qwen_sae(layer: int, device: str) -> QwenTopKSAE:
 
 def load_sae(layer: int, device: str, width: str = "16k", l0: str = "small",
              model_name: str | None = None):
-    """Load a pre-trained SAE for a given layer.
-
-    Args:
-        layer: decoder layer index.
-        device: torch device string.
-        width: SAE width, e.g. "16k" or "262k". Ignored for Qwen (fixed 64k)
-            and Llama Scope (fixed 32k for the 8x release).
-        l0: L0 variant, "small" or "big". Ignored for Qwen (fixed TopK=100)
-            and Llama Scope (fixed JumpReLU L0≈50).
-        model_name: base model identifier (e.g. "Qwen/Qwen3.5-9B-Base",
-            "meta-llama/Llama-3.1-8B"). Dispatches to the correct release.
-
-    Returns:
-        SAE model in eval mode, exposing `.encode()`, `.decode()`,
-        `.W_dec.data` (shape `[d_sae, d_model]`).
-    """
+    """Load the SAE for a model and layer."""
     if model_name is not None and model_name.startswith("Qwen/"):
         return _load_qwen_sae(layer, device)
 

@@ -1,24 +1,4 @@
-"""4-criteria evaluation for negation intervention experiments.
-
-Per-example scoring with four boolean criteria, then aggregate to rates.
-
-Criteria 1 — Polarity: did the negation flip actually happen?
-  - Addition: baseline has no negation, intervened has negation → success
-  - Removal: baseline has negation, intervened has no negation → success
-  - Conditioned: skip examples where baseline doesn't match expected polarity
-
-Criteria 2 — Language ID: is the output in the target language?
-  - Uses fasttext lid.176. Requires top label == target_lang, confidence > threshold.
-  - Catches English fallback, code-switching, gibberish.
-
-Criteria 3 — Fluency proxy: is the output fluent?
-  - Automated proxy: word count, unique word ratio, target-lang character presence.
-  - Calibrated so ~95% of unintervened baselines pass.
-
-Criteria 4 — Faithfulness: is the output a clean polarity flip (not content change)?
-  - chrF similarity between intervened output and model's own opposite-polarity baseline.
-  - High chrF = clean flip. Low = content drift.
-"""
+"""Score polarity changes, target language, fluency, and meaning preservation."""
 from __future__ import annotations
 
 import re
@@ -138,14 +118,7 @@ def _is_refusal(text: str, target_lang: str) -> bool:
 # Criteria 1: Polarity
 
 def score_criteria1(baseline: str, intervened: str, direction: str, target_lang: str) -> dict:
-    """Score polarity criteria.
-
-    Returns dict with: baseline_has_neg, intervened_has_neg, baseline_neg_marker,
-    intervened_neg_marker, criteria1_eligible, criteria1_pass, is_refusal.
-
-    If the intervened output is detected as a refusal / meta-commentary, criteria1
-    is marked as failed regardless of negation marker presence.
-    """
+    """Score whether the output has the requested polarity."""
     b_match = detect_negation(baseline, target_lang)
     i_match = detect_negation(intervened, target_lang)
     refusal = _is_refusal(intervened, target_lang)
@@ -195,10 +168,7 @@ def _get_lid_model():
 
 
 def score_criteria2(text: str, target_lang: str, confidence_threshold: float = 0.5) -> dict:
-    """Score language ID criteria.
-
-    Returns dict with: lid_label, lid_confidence, criteria2_pass.
-    """
+    """Check whether the output is in the target language."""
     # Strip whitespace and handle empty/very short text
     clean = text.strip().replace("\n", " ")
     if len(clean) < 3:
@@ -244,18 +214,7 @@ def _cjk_chars(text: str) -> list[str]:
 def score_criteria3(text: str, target_lang: str,
                 min_words: int = 2, min_unique_ratio: float = 0.3,
                 max_words: int = 60) -> dict:
-    """Score fluency proxy criteria.
-
-    Returns dict with: word_count, unique_ratio, has_target_chars, criteria3_pass.
-
-    For ZH, `word_count` is the CJK character count (whitespace-split gives
-    ~1 for any Chinese sentence). For non-ZH, it is the whitespace-split
-    token count.
-
-    max_words caps output length — translations longer than this are almost
-    certainly refusals or verbose meta-commentary (our source sentences are
-    short, so translations should be short too).
-    """
+    """Apply the fluency heuristic."""
     if target_lang == "zh":
         cjk = _cjk_chars(text)
         word_count = len(cjk)
@@ -308,14 +267,7 @@ def score_criteria4(intervened: str, opposite_baseline: str,
                 target_lang: str | None = None,
                 chrf_floor: float | None = None,
                 chrf_floors: dict[str, float] | None = None) -> dict:
-    """Score faithfulness criteria via chrF similarity.
-
-    Compares intervened output to the model's own opposite-polarity baseline.
-    High chrF = clean polarity flip. Low = content drift.
-
-    Floor selection: if `chrf_floor` is given, use it (single global floor).
-    Otherwise use `chrf_floors[target_lang]` (defaults to DEFAULT_CHRF_FLOORS).
-    """
+    """Compare meaning with the opposite-polarity baseline using chrF."""
     import sacrebleu
     if not intervened.strip() or not opposite_baseline.strip():
         return {"chrf_score": 0.0, "criteria4_pass": False}
@@ -352,20 +304,7 @@ def score_example(
     chrf_floors: dict[str, float] | None = None,
     lid_threshold: float = 0.5,
 ) -> CriteriaResult:
-    """Score a single example through all 4 criteria (regex Criteria 1).
-
-    Args:
-        direction: "addition" or "removal"
-        source: source sentence (what was given to the model)
-        baseline: model's unintervened translation
-        intervened: model's translation with intervention
-        opposite_baseline: model's translation of the opposite-polarity source
-            (for addition: model's translation of the negative source;
-             for removal: model's translation of the positive source)
-        target_lang: language the model translates INTO (for detection + LID)
-        condition: intervention scope recorded as metadata. All scopes require
-            C1 ∧ C2 ∧ C3 ∧ C4.
-    """
+    """Apply the four rule-based criteria to one example."""
     c1 = score_criteria1(baseline, intervened, direction, target_lang)
     c2 = score_criteria2(intervened, target_lang, lid_threshold)
     c3 = score_criteria3(intervened, target_lang)
@@ -412,17 +351,7 @@ def score_example_llm(
     lid_threshold: float = 0.5,
     judge_model: str | None = None,
 ) -> CriteriaResult:
-    """Score via LLM judge (Prompt B, blind) for Criteria 1.
-
-    Semantics:
-      - Single Prompt B call reports both baseline (polarity_A) and intervened
-        (polarity_B) main-clause polarity. Eligibility = polarity_A matches
-        the pre-intervention expected polarity (addition => "affirmative",
-        removal => "negated"). main_flip = polarity_B matches the TARGET
-        polarity for the direction.
-      - Reported metric `flip` = eligible ∧ main_flip ∧ meaning_preserved != "no" ∧ C2 ∧ C3.
-        (C4 chrF floor is replaced by meaning_preserved on the LLM path.)
-    """
+    """Score an example with the Prompt B polarity and meaning judgments."""
     from negation.llm_judge import (
         judge_intervention_flip, derive_flip,
         DEFAULT_INTERVENTION_JUDGE_MODEL,
@@ -491,7 +420,7 @@ def score_example_llm(
 # Aggregation
 
 def aggregate_results(results: list[CriteriaResult]) -> dict:
-    """Aggregate per-example criteria results into summary statistics."""
+    """Aggregate per-example scores."""
     if not results:
         return {}
 

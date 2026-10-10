@@ -10,7 +10,7 @@ from negation.common import TRANSLATE_PROMPTS
 
 
 def _apply_chat_template(tokenizer, messages, **kwargs):
-    """Apply chat template, disabling thinking mode for models that support it (e.g., Qwen3)."""
+    """Apply the chat template with thinking disabled when supported."""
     kwargs.setdefault("tokenize", True)
     try:
         out = tokenizer.apply_chat_template(messages, enable_thinking=False, **kwargs)
@@ -28,19 +28,19 @@ def _apply_chat_template(tokenizer, messages, **kwargs):
 
 
 def _strip_think_blocks(text: str) -> str:
-    """Remove <think>...</think> blocks from generated text."""
+    """Remove completed `<think>` blocks from generated text."""
     return re.sub(r"<think>.*?</think>\s*", "", text, flags=re.DOTALL).strip()
 
 
 # Hook helpers (used by intervention scripts)
 
 def _get_hidden_states(out):
-    """Extract hidden states from a layer's forward output (handles tuple or tensor)."""
+    """Get hidden states from a layer output."""
     return out[0] if isinstance(out, tuple) else out
 
 
 def _replace_hidden_states(out, new_hidden):
-    """Return modified output with hidden states replaced."""
+    """Replace hidden states in a layer output."""
     if isinstance(out, tuple):
         return (new_hidden,) + out[1:]
     return new_hidden
@@ -49,11 +49,7 @@ def _replace_hidden_states(out, new_hidden):
 # Model loading
 
 def get_decoder_layers(model):
-    """Return the ModuleList of decoder layers, handling different architectures.
-
-    - Llama/Qwen/Gemma-1B: model.model.layers
-    - Gemma 4B (Gemma3ForConditionalGeneration): model.model.language_model.layers
-    """
+    """Return decoder layers for supported model layouts."""
     if hasattr(model, "model"):
         inner = model.model
         # Gemma3ForConditionalGeneration wraps text model in language_model
@@ -106,11 +102,7 @@ def make_prompt(sentence: str, lang: str = "vi") -> str:
 
 
 def make_chat_ids(tokenizer, sentence: str, target_prefix: str = "", lang: str = "vi") -> list[int]:
-    """Build chat-template-formatted token IDs for a translation prompt.
-
-    If target_prefix is provided, it is appended after the model turn marker
-    so that next-token logits are measured at the negation position.
-    """
+    """Build token IDs for a translation prompt."""
     user_message = make_prompt(sentence, lang=lang)
     messages = [{"role": "user", "content": user_message}]
     ids = list(_apply_chat_template(tokenizer, messages, add_generation_prompt=True))

@@ -1,45 +1,4 @@
-"""FLORES-minus-4 MT benchmark: does negation degrade translation?
-
-For each FLORES-minus-4 item (216 pairs per language) we translate the
-source sentence into the requested target language(s) and score with
-four metrics:
-
-  1. Preservation — LLM judge (Prompt A). Judge labels the
-     hypothesis' main-clause polarity as `affirmative` / `negated` /
-     `missing` / `unclear`; preservation = fraction where judge polarity
-     matches source polarity (`positive`→`affirmative`,
-     `negative`→`negated`). `negation.detection.detect_negation` is kept
-     as an internal QA (regex vs judge agreement).
-  2. COMET-Kiwi — reference-free QE via `Unbabel/wmt22-cometkiwi-da`
-     (src, hyp) → scalar ≈ [0, 1]; applies uniformly to pos and neg.
-  3. COMET — reference-based DA via `Unbabel/wmt22-comet-da`
-     (src, ref, hyp). For pos-source rows the reference is the FLORES
-     parallel gold; for neg-source rows the reference is the
-     GPT-generated flipped translation captured in `data/flores-minus-4/
-     <lang>/eval.jsonl`.
-  4. chrF — per-sentence character-n-gram F score (sacrebleu default;
-     char_order=6, word_order=0, β=2) against the same `reference` as
-     COMET.
-
-Also recorded per row: `polarity_match` (regex), `target_marker_type`
-(which negator the model used), and the raw verdict/evidence from the
-judge for auditing.
-
-Notes
------
-- Uses `AutoTokenizer.apply_chat_template` via `negation.modeling` — any
-  chat-tuned HF model works. One model per run; loop externally.
-- Scoring order at generation time: chrF written inline; COMET-Kiwi,
-  COMET-DA, and the judge are all post-hoc (batched / resume-safe),
-  each gated by its own `--skip_*` flag.
-
-Usage:
-    python scripts/flores_mt_benchmark.py \\
-        --dataset data/flores-minus-4 \\
-        --model google/gemma-3-4b-it \\
-        --device cuda:0 \\
-        --out outputs/flores_mt/gemma-3-4b-it.jsonl
-"""
+"""Translate FLORES-minus-4 sentences and score polarity preservation, COMET-Kiwi, COMET, and chrF."""
 from __future__ import annotations
 
 import argparse
@@ -75,7 +34,7 @@ _COMET_DA = None
 
 
 def _load_comet(model_id: str, cache_slot: str):
-    """Lazy-load a COMET checkpoint. Uses two-slot module cache (kiwi vs da)."""
+    """Load a COMET checkpoint, reusing it on later calls."""
     global _COMET_KIWI, _COMET_DA
     slot = {"kiwi": _COMET_KIWI, "da": _COMET_DA}[cache_slot]
     if slot is not None:
@@ -104,10 +63,7 @@ def _load_comet_da():
 
 
 def score_comet_kiwi_batch(rows: list[dict]) -> list[float | None]:
-    """Reference-free QE for a batch of (src, mt) pairs. Returns [score...]
-    aligned with `rows`. Prefers `source_text` (actual source in
-    source_lang) when present; falls back to `source_en`. Returns all-None
-    if COMET is unavailable."""
+    """Score source and translation pairs with reference-free COMET-Kiwi."""
     model = _load_comet_kiwi()
     if model is None:
         return [None] * len(rows)
@@ -118,11 +74,7 @@ def score_comet_kiwi_batch(rows: list[dict]) -> list[float | None]:
 
 
 def score_comet_da_batch(rows: list[dict]) -> list[float | None]:
-    """Reference-based DA for a batch of (src, ref, mt) triples. For
-    pos-source rows `ref` is FLORES gold; for neg-source rows `ref` is
-    the GPT-generated flipped translation stored in
-    `data/flores-minus-4/<lang>/eval.jsonl`. Rows lacking a `reference`
-    are scored `None`."""
+    """Score source, reference, and translation triples with COMET-DA."""
     model = _load_comet_da()
     if model is None:
         return [None] * len(rows)
@@ -144,10 +96,7 @@ def score_comet_da_batch(rows: list[dict]) -> list[float | None]:
 
 
 def _load_main_clauses() -> dict[int, str]:
-    """Load per-flores_id English main clause text from
-    `data/flores-minus-4/en/eval.jsonl`'s `main_clause.text` field.
-    Returns empty dict if the file is not present.
-    """
+    """Load English main-clause annotations by FLORES ID."""
     out: dict[int, str] = {}
     p = REPO_ROOT / "data/flores-minus-4/en/eval.jsonl"
     if p.exists():
@@ -162,12 +111,7 @@ def _load_main_clauses() -> dict[int, str]:
 
 
 def _load_from_release_dir(root: Path) -> list[dict]:
-    """Load per-lang `eval.jsonl` files from a released dataset dir and
-    reconstruct the `{originals, flips}` schema this script expects.
-
-    Layout: `<root>/<lang>/eval.jsonl` for lang in en/vi/fr/zh, each row
-    carrying `flores_id`, `positive`, `negative`, `source_polarity`.
-    """
+    """Load per-language files from the released dataset layout."""
     by_lang: dict[str, dict[int, dict]] = {}
     for lang in LANGS_VERIFY:
         p = root / lang / "eval.jsonl"
@@ -194,15 +138,7 @@ def _load_from_release_dir(root: Path) -> list[dict]:
 
 
 def load_dataset_rows(path: Path) -> list[dict]:
-    """Load FLORES-minus-4 records.
-
-    Accepts three inputs:
-      - a directory (e.g. `data/flores-minus-4/`): loads per-lang
-        `eval.jsonl` files and reconstructs `originals`/`flips` internally.
-      - `flips.jsonl` (has `originals`): used as-is.
-      - `verified.jsonl` (verdicts only, no text): joined to a sibling
-        `flips.jsonl` in the same directory.
-    """
+    """Load FLORES rows from the release directory or legacy JSONL files."""
     if path.is_dir():
         return _load_from_release_dir(path)
 
@@ -224,14 +160,14 @@ def load_dataset_rows(path: Path) -> list[dict]:
 
 
 def compute_chrf(hypothesis: str, reference: str) -> float:
-    """Per-sentence chrF using sacrebleu defaults (character orders 1–6)."""
+    """Compute sentence-level chrF."""
     from sacrebleu.metrics import CHRF
     chrf = CHRF()
     return float(chrf.sentence_score(hypothesis, [reference]).score)
 
 
 def polarity_of(text: str, lang: str) -> str:
-    """Return 'negative' if a negation marker is detected, else 'positive'."""
+    """Detect whether text is positive or negative."""
     return "negative" if detect_negation(text, lang).detected else "positive"
 
 
@@ -239,16 +175,7 @@ FLIP_POLARITY = {"positive": "negative", "negative": "positive"}
 
 
 def _iter_polarity_tasks(row: dict, polarity: str):
-    """Yield (source_polarity_label, text_by_lang) per polarity to run.
-
-    `text_by_lang` is a dict {lang: str} covering all 4 langs; caller picks
-    the source-side text and the target-side reference from the same dict.
-
-    - polarity="original": item's labeled polarity (row['originals']).
-    - polarity="flipped" : opposite polarity (row['flips'][*]['flipped']),
-                           labelled with the flipped source_polarity.
-    - polarity="both"    : yield both.
-    """
+    """Yield the requested original and/or flipped text for each item."""
     orig_pol = row["source_polarity"]
     if polarity in ("original", "both"):
         yield (
@@ -379,7 +306,7 @@ def run(args) -> None:
 
 
 def _rewrite_jsonl(out_path: Path, rows: list[dict]) -> None:
-    """Atomic-ish rewrite: dump rows to <out>.tmp then rename over <out>."""
+    """Write JSONL to a temporary file, then replace the output."""
     tmp = out_path.with_suffix(out_path.suffix + ".tmp")
     with tmp.open("w") as f:
         for r in rows:
@@ -388,7 +315,7 @@ def _rewrite_jsonl(out_path: Path, rows: list[dict]) -> None:
 
 
 def score_with_qe(out_path: Path, batch_size: int = 64) -> None:
-    """Add COMET-Kiwi score to every row lacking one; flushes after each batch."""
+    """Add missing COMET-Kiwi scores and save each batch."""
     rows = [json.loads(l) for l in out_path.open()]
     need = [i for i, r in enumerate(rows) if r.get("comet_kiwi") is None]
     if not need:
@@ -413,8 +340,7 @@ def score_with_qe(out_path: Path, batch_size: int = 64) -> None:
 
 
 def score_with_comet_da(out_path: Path, batch_size: int = 64) -> None:
-    """Add reference-based COMET-DA score to every row lacking one; flushes
-    after each batch. Rows without a `reference` field are left as None."""
+    """Add COMET-DA scores and save each batch."""
     rows = [json.loads(l) for l in out_path.open()]
     need = [i for i, r in enumerate(rows) if r.get("comet_da") is None]
     if not need:
@@ -440,9 +366,7 @@ def score_with_comet_da(out_path: Path, batch_size: int = 64) -> None:
 
 def score_with_judge(out_path: Path, main_clauses: dict[int, str],
                      judge_model: str | None = None) -> None:
-    """Prompt A: judge polarity preservation per (src, mt). Flushes to disk
-    after every row so a crash cannot lose spent API calls.
-    """
+    """Judge polarity preservation and save each result."""
     from negation.llm_judge import judge_polarity_preservation, DEFAULT_JUDGE_MODEL
     model = judge_model or DEFAULT_JUDGE_MODEL
 
@@ -484,7 +408,7 @@ def score_with_judge(out_path: Path, main_clauses: dict[int, str],
 
 def _bootstrap_ci(values: list[float], n_boot: int = 1000,
                   seed: int = 0) -> tuple[float, float, float]:
-    """Return (mean, lo, hi) 95% percentile CI. Empty values -> (0,0,0)."""
+    """Return a 95% percentile bootstrap interval."""
     if not values:
         return 0.0, 0.0, 0.0
     rng = random.Random(seed)
@@ -500,11 +424,7 @@ def _bootstrap_ci(values: list[float], n_boot: int = 1000,
 
 
 def _pair_by_id(rows: list[dict], key: str) -> dict[int, dict[str, float]]:
-    """Return {flores_id: {pol: value}} for pos/neg pairing by item.
-
-    `key` selects which column to pair (e.g. "comet_kiwi", "chrf").
-    Only items with both polarities present AND non-null values are kept.
-    """
+    """Pair positive and negative values by FLORES ID."""
     grouped: dict[int, dict[str, float]] = defaultdict(dict)
     for r in rows:
         v = r.get(key)
@@ -518,11 +438,7 @@ def _pair_by_id(rows: list[dict], key: str) -> dict[int, dict[str, float]]:
 # Summary
 
 def summarize(out_path: Path, qe_floor: float = DEFAULT_QE_FLOOR) -> None:
-    """Print aggregate metrics grouped by (target_lang, source_polarity).
-
-    Adds QE-gated polarity preservation and pos-vs-neg QE deltas with
-    bootstrap CIs.
-    """
+    """Print metrics by target language and source polarity."""
     rows = [json.loads(l) for l in out_path.open()]
     print(f"\n=== Summary ({len(rows)} translations) ===")
 

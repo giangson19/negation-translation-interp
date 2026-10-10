@@ -1,28 +1,4 @@
-"""Linear probing on cached native-pair residuals.
-
-Two subcommands sharing the fit/apply primitive:
-
-  within    -- per-lang within-language probing (train=extract, test=eval),
-               plus EN->{vi,fr,zh} cross-lingual transfer, plus direction
-               cosine similarity between probe weight and diff-in-means.
-
-  pairwise  -- full N x N (train_lang, test_lang) transfer matrix at each
-               (layer, position). Diagonal cells are same as `within`
-               phase 1; off-diagonal reveals whether the direction is
-               EN-anchored vs truly shared.
-
-All CPU. Consumes `residuals_{lang}_{split}.pt` and (for `within`)
-`directions_{lang}.pt` produced by `scripts/collect_activations.py`.
-
-Usage
------
-    python scripts/probing.py within \\
-        --residuals_dir outputs/activations/<model>/<timestamp>
-
-    python scripts/probing.py pairwise \\
-        --residuals_dir outputs/activations/<model>/<timestamp> \\
-        --model_name <ModelName>
-"""
+"""Train linear probes on cached residual activations. `within` evaluates within-language accuracy and EN transfer; `pairwise` evaluates every train/test language pair. Both use extraction and evaluation splits."""
 from __future__ import annotations
 
 import argparse

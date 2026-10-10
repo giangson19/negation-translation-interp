@@ -1,26 +1,4 @@
-"""LLM judges for polarity preservation (MT) and intervention flip (blind).
-
-Two judges, both JSON-only:
-
-- Prompt A (`judge_polarity_preservation`): given a source sentence, its main
-  clause, the source polarity, target language, and a translation, report the
-  polarity of the part of the translation corresponding to the main clause.
-  Used by the MT benchmark to compute neg_drop / neg_hallucination without
-  relying on `detect_negation`.
-
-- Prompt B (`judge_intervention_flip`): blind judge. Given source, main clause,
-  target lang, and two translations (A = baseline, B = intervened), report
-  main-clause polarity of A and B, and whether meaning is otherwise preserved. Used by
-  `eval_criteria.score_example_llm` to replace regex Criteria 1. The judge is not told
-  whether the intervention was addition or removal.
-
-Both judges cache to `outputs/llm_judge_cache/<judge>.jsonl` keyed by
-sha1(prompt) so repeat calls are free.
-
-Default model is a GPT-5 family alias; override with `--judge_model`. Provide
-an OpenAI API key via `OPENAI_API_KEY`, or set `OPENROUTER_JUDGE=1` together
-with `OPENROUTER_API_KEY` to route through OpenRouter.
-"""
+"""LLM judges for translation polarity and intervention flips."""
 from __future__ import annotations
 
 import hashlib
@@ -79,7 +57,7 @@ def _cache_key(judge: str, model: str, payload: dict) -> str:
 
 
 class _Cache:
-    """Append-only jsonl cache mirrored in memory. One file per judge."""
+    """Append-only JSONL cache for judge responses."""
 
     def __init__(self, judge: str):
         self.path = CACHE_ROOT / f"{judge}.jsonl"
@@ -117,14 +95,14 @@ def _cache_for(judge: str) -> _Cache:
 # Chat call
 
 def _is_gpt5_family(model: str) -> bool:
-    """GPT-5.x models forbid temperature and use max_completion_tokens."""
+    """Check whether the model uses the GPT-5 API token settings."""
     m = model.lower()
     return m.startswith("gpt-5") or "luna" in m or "terra" in m
 
 
 def _call(system: str, user: str, model: str, max_tokens: int = 400,
           n_retries: int = 3) -> dict:
-    """Retry JSON calls; increase the completion budget for reasoning models."""
+    """Call the judge and retry invalid responses."""
     client = _client()
     last_err = None
     is_g5 = _is_gpt5_family(model)
@@ -200,11 +178,7 @@ def judge_polarity_preservation(
     model: str = DEFAULT_JUDGE_MODEL,
     source_lang: str = "en",
 ) -> dict:
-    """Prompt A: returns dict with main_clause_polarity, evidence.
-
-    `source_polarity` may be 'positive'|'negative' or 'affirmative'|'negated';
-    both accepted.
-    """
+    """Judge whether a translation preserves source polarity."""
     src_pol = _to_judge_polarity(source_polarity)
     tgt_name = _LANG_NAME.get(target_lang, target_lang)
     src_name = _LANG_NAME.get(source_lang, source_lang)
@@ -290,7 +264,7 @@ def judge_intervention_flip(
     baseline: str, intervened: str,
     model: str = DEFAULT_INTERVENTION_JUDGE_MODEL,
 ) -> dict:
-    """Prompt B (blind): returns A/B polarity, meaning preservation and evidence."""
+    """Compare baseline and intervened translations."""
     tgt_name = _LANG_NAME.get(target_lang, target_lang)
     payload = {
         "prompt_id": INTERVENTION_PROMPT_ID,
@@ -315,16 +289,7 @@ def judge_intervention_flip(
 # Scoring helpers from Prompt B output
 
 def derive_flip(judgment: dict, direction: str) -> tuple[bool, bool]:
-    """Compute (main_flip, flip) from a Prompt B result.
-
-    direction is "addition" or "removal", which sets the target polarity:
-      addition -> target_polarity = "negated"
-      removal  -> target_polarity = "affirmative"
-
-    `flip` here is the LLM-judge conjunction (main_flip ∧ meaning kept).
-    The caller in eval_criteria.py further requires
-    eligibility ∧ C2 ∧ C3 before recording it on CriteriaResult.
-    """
+    """Derive intervention success from the Prompt B response."""
     if direction not in {"addition", "removal"}:
         raise ValueError(f"Unknown intervention direction: {direction}")
     if "_error" in judgment:

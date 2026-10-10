@@ -1,8 +1,4 @@
-"""Rescore dense results or SAE details with Prompt B.
-
-Writes versioned JSONL beside the input and resumes completed judgments.
-Main-clause annotations come from --data_root and --split.
-"""
+"""Rescore dense or SAE intervention outputs with Prompt B. Results are versioned and completed judgments are reused."""
 from __future__ import annotations
 
 import argparse

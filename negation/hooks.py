@@ -16,7 +16,7 @@ def make_direction_hook(
     device: str,
     positions: list[int] | None = None,
 ) -> Callable:
-    """Shift selected token positions; None applies to the entire sequence."""
+    """Add or subtract a direction at selected token positions."""
     if mode not in ("add", "subtract"):
         raise ValueError(f"Unknown mode: {mode!r}. Expected 'add' or 'subtract'.")
 

@@ -1,12 +1,4 @@
-"""Structured per-language negation detection.
-
-Each match includes the marker text, character offsets, and marker type.
-The detectors handle these forms:
-  - EN: not, n't, no, never
-  - VI: không, chưa, chẳng, chả, đâu, không hề, đừng
-  - FR: ne…pas (discontinuous), jamais, plus, rien, personne; excludes expletive ne
-  - ZH: 不, 没, 没有, 别, 未
-"""
+"""Negation marker detection for English, Vietnamese, French, and Chinese."""
 from __future__ import annotations
 
 import re
@@ -219,14 +211,7 @@ _DETECTORS = {
 
 
 def _normalize_apostrophes(text: str) -> str:
-    """Fold curly apostrophes to ASCII so EN/FR contraction regexes match.
-
-    Gemma-3-1B-IT and other models emit U+2019 in words such as doesn’t,
-    don’t, and n’…. The regexes expect an ASCII apostrophe. Without this
-    normalization, Criteria 1 undercounts VI/FR/ZH-to-EN polarity flips
-    by tens of percentage points on Gemma-1B and misses French n’…pas.
-    Both U+2019 and U+2018 are replaced without changing string length.
-    """
+    """Normalize curly apostrophes for contraction matching."""
     if not isinstance(text, str):
         return ""
     return text.replace("\u2019", "'").replace("\u2018", "'")

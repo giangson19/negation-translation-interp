@@ -1,8 +1,4 @@
-"""Add or subtract cached CAA directions during translation.
-
-Use --source_region for source-token steering, or --position_ranges_json
-for clause-token ranges. --dir_lang labels cross-language transfer.
-"""
+"""Evaluate translation interventions using cached CAA directions."""
 from __future__ import annotations
 
 import argparse
@@ -51,7 +47,7 @@ def _get_d_vec(directions: dict, layer: int, pos_type: str) -> torch.Tensor | No
 
 
 def _resolve_scope(source_region: bool, position_ranges_json: str | None) -> str:
-    """Map dense CLI flags to the unified Scope literal."""
+    """Resolve the requested token scope."""
     if position_ranges_json:
         return "clause_only"
     if source_region:
@@ -71,12 +67,7 @@ def run_eval(
     judge_model: str | None = None,
     condition: str = "",
 ):
-    """Run intervention evaluation across (layer, pos, scale) combos.
-
-    For addition the input sentence is pair.positive and success is
-    negation appearing. For removal the input is pair.negative and
-    success is negation disappearing.
-    """
+    """Evaluate combinations of layers, positions, and scales."""
     model, tokenizer = bundle.model, bundle.tokenizer
     addition_mode = mode == "add"
     score_direction = "addition" if addition_mode else "removal"
@@ -201,10 +192,7 @@ def _run_lang(args, bundle, decoder_layers, *,
               lang: str, hf_id: str, directions_path: Path,
               layers: list[int] | None, scales: list[float],
               pos_types: list[str]) -> None:
-    """Single (mode, lang, peak) run using an already-loaded model.
-
-    `layers=None` means "all layers in the directions file".
-    """
+    """Run evaluation for one language using a loaded model."""
     model_tag = Path(hf_id).name
     dir_lang = args.dir_lang or lang
     target_lang = args.target_lang or TRANSLATION_TARGETS[lang]

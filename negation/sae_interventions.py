@@ -1,4 +1,4 @@
-"""SAE hooks and diff-in-means feature selection."""
+"""Hooks for SAE feature and decoder-vector interventions."""
 from __future__ import annotations
 
 import torch
@@ -13,16 +13,7 @@ from tqdm import tqdm
 
 def make_sae_hook(sae, feature_ids, mode, positions=None,
                   target_values=None, multiplier=1.0):
-    """Unified SAE hook: encode → modify features → decode + error.
-
-    Args:
-        sae: loaded SAE model.
-        feature_ids: feature indices to modify.
-        mode: "zero" (ablate), "clamp" (set to target_values), "multiply" (scale).
-        positions: list of token positions to modify, or None for all.
-        target_values: dict {fid: value} for clamp mode.
-        multiplier: scaling factor for multiply mode.
-    """
+    """Modify selected SAE features and decode the residual update."""
     fids = torch.tensor(feature_ids) if isinstance(feature_ids, list) else feature_ids
 
     def hook_fn(_m, _i, out):
@@ -64,11 +55,7 @@ def make_sae_hook(sae, feature_ids, mode, positions=None,
 
 
 def make_bridge_hook(sae, positions=None):
-    """Bridge test: SAE encode→decode + error, no feature modification.
-
-    Adding the reconstruction error back should recover the input within
-    floating-point precision. Differences test numerical and hook behavior.
-    """
+    """Check the SAE encode-decode path without changing features."""
     def hook_fn(_m, _i, out):
         hs = _get_hidden_states(out)
         new_hs = hs.clone()
@@ -99,15 +86,7 @@ def make_bridge_hook(sae, positions=None):
 
 def make_decoder_vector_hook(sae, feature_ids, scale, direction, positions=None,
                               weights=None):
-    """Subtract or add scaled decoder vectors directly in residual space.
-
-    Unweighted (weights=None):
-        h += sign * scale * sum(W_dec[fid] for fid in feature_ids)
-    Weighted (weights=list/tensor of per-feature coefficients, same length as
-    feature_ids — e.g. diff-in-means δ[f] at NP):
-        h += sign * scale * sum(weights[i] * W_dec[feature_ids[i]])
-    Scale is supplied by the caller; dense and SAE shifts require norm matching.
-    """
+    """Add or subtract selected SAE decoder vectors."""
     with torch.no_grad():
         W_dec = sae.W_dec.data.float()
         rows = W_dec[feature_ids]  # (K, d_model)

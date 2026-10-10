@@ -1,4 +1,4 @@
-"""Baseline caching, token scopes, and SAE intervention evaluation."""
+"""Cache baselines, resolve token scopes, and run intervention evaluations."""
 from __future__ import annotations
 
 import hashlib
@@ -31,10 +31,7 @@ class Baselines:
 
 
 class PositionUnresolvable(Exception):
-    """The requested single-position anchor is missing from the position map.
-
-    Evaluation callers catch this exception and skip the pair.
-    """
+    """The requested token position could not be found."""
 
 
 def load_or_compute_baselines(
@@ -154,11 +151,7 @@ def run_intervention_cell(
     judge_model: str | None = None,
     generate_fn: Callable | None = None,
 ) -> tuple[dict, list[CriteriaResult]]:
-    """Evaluate one intervention configuration and return (summary, results).
-
-    hook_factory(positions) builds the forward hook for each pair at layer.
-    The hook is removed after generation, including when generation raises.
-    """
+    """Evaluate one intervention configuration."""
     if generate_fn is None:
         generate_fn = generate_from_ids
 

@@ -1,12 +1,4 @@
-"""Isotropic Gaussian null directions for CAA.
-
-For a given (activations_root, lang, layer, position), sample
-d ~ N(0, I) at d_model dim, then norm-match to ‖d_CAA‖ where d_CAA
-is the cached real direction at that (layer, position).
-
-Writes one file per seed with the same key format as directions_L.pt
-so intervention_eval.py loads it directly via --directions.
-"""
+"""Build norm-matched Gaussian controls for CAA directions."""
 from __future__ import annotations
 import argparse
 import json

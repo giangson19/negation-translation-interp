@@ -82,15 +82,7 @@ class NativePair:
 
 
 def load_native_pairs(lang: str, split: str, data_root: str = "data/mini-minus-4") -> list[NativePair]:
-    """Load native minimal pairs from JSONL files.
-
-    Args:
-        lang: 'en', 'vi', 'fr', 'zh'
-        split: 'extract' or 'eval'
-        data_root: path to dataset root. Released datasets:
-            - `data/mini-minus-4/<lang>/{extract,eval}.jsonl` (synthetic minpairs)
-            - `data/flores-minus-4/<lang>/eval.jsonl` (naturalistic; eval only)
-    """
+    """Load sentence pairs for a language and split from a dataset root."""
     path = Path(data_root) / lang / f"{split}.jsonl"
     if not path.exists():
         raise FileNotFoundError(f"No data at {path}")

@@ -1,20 +1,4 @@
-"""Collect residual-stream activations from native minimal pairs.
-
-One forward pass per sentence. Produces two outputs from the same data:
-  1. directions_{lang}.pt    — mean(neg-pos) direction vectors (from extract set)
-  2. residuals_{lang}_{split}.pt — per-example cached vectors (for probing)
-
-Saves incrementally every 5 examples.
-
-Usage:
-    # All 4 languages, extract + eval
-    python scripts/collect_activations.py \
-        --model google/gemma-3-4b-it --device cuda:0
-
-    # Single language, extract only (just directions, no probing cache)
-    python scripts/collect_activations.py \
-        --model google/gemma-3-4b-it --langs vi --splits extract --device cuda:0
-"""
+"""Extract residual activations, CAA directions, and probing caches."""
 from __future__ import annotations
 
 import argparse
@@ -47,11 +31,7 @@ def collect_one_split(
     residuals_path: Path,
     dtype=torch.float16,
 ):
-    """Run forward passes, save per-example residuals to disk.
-
-    Returns:
-        residuals dict (also saved to residuals_path)
-    """
+    """Cache per-example residuals for one dataset split."""
     residuals = {}
     position_info = {}
 
@@ -124,17 +104,7 @@ def collect_one_split(
 
 
 def compute_directions(residuals, layer_range, pos_types):
-    """Compute mean(neg-pos) direction from per-example residuals.
-
-    Args:
-        residuals: dict from collect_one_split (keyed by "{id}_{condition}")
-        layer_range: layers to compute directions for
-        pos_types: position types to compute directions for
-
-    Returns:
-        dir_tensors: {"{layer}_{pos}": tensor}
-        norms: list of dicts
-    """
+    """Compute mean negative-minus-positive directions from cached residuals."""
     # Group vectors by (condition, position, layer)
     grouped: dict = {}
     for full_key, layer_dict in residuals.items():
