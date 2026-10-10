@@ -4,7 +4,7 @@ Code and datasets for *"Not" Is Not Lost In Translation*.
 
 ## Setup
 
-Use Python 3.10. Install the dependencies from this directory:
+Python 3.10:
 
 ```bash
 pip install -r requirements.txt
@@ -15,13 +15,13 @@ instead. LLM evaluation requires `OPENAI_API_KEY`.
 
 ## Data
 
-[Mini-minus-4](data/mini-minus-4/) contains 150 extraction pairs, 100
+[Mini-minus-4](data/README.md#mini-minus-4) contains 150 extraction pairs, 100
 evaluation pairs, and 100 test pairs per language for EN/VI/FR/ZH. The
 `extract` split is used to estimate directions and select SAE features;
 `eval` is used to select intervention settings; `test` is held out.
 RU/HI/AR/ID each have 100 test pairs.
 
-[FLORES-minus-4](data/flores-minus-4/) contains naturalistic evaluation pairs
+[FLORES-minus-4](data/README.md#flores-minus-4) contains naturalistic evaluation pairs
 for EN/VI/FR/ZH. Directions and features are transferred from Mini-minus-4.
 
 The translation settings are EN→VI and {VI,FR,ZH,RU,HI,AR,ID}→EN.
@@ -43,17 +43,15 @@ python scripts/collect_activations.py \
     --dtype bfloat16 --device cuda:0 --output_root outputs
 ```
 
-Outputs are saved under `outputs/activations/gemma-3-4b-it/`. Set `ACT_DIR`
-to the timestamped directory printed by the script:
+Set `ACT_DIR` to the output directory printed by the script:
 
 ```bash
 ACT_DIR=outputs/activations/gemma-3-4b-it/REPLACE_WITH_TIMESTAMP
 ```
 
-`directions_<lang>.pt` contains the CAA directions;
-`residuals_<lang>_<split>.pt` contains cached activations for probing and SAE
-feature selection. The code names `main_verb` and `final_source_token`
-correspond to negated predicate (NP) and final source token (FST) in the paper.
+`directions_<lang>.pt` stores CAA directions; `residuals_<lang>_<split>.pt`
+stores activations. `main_verb` = negated predicate (NP);
+`final_source_token` = final source token (FST).
 
 ### Intervention evaluation
 
@@ -93,21 +91,18 @@ python scripts/intervention_eval.py \
     --source_region --device cuda:0 --output_root outputs
 ```
 
-For cross-lingual intervention transfer among EN/VI/FR/ZH, use the direction
-file from one language to intervene on another language's translation prompts.
-For example, applying the EN direction to VI→EN translation uses
+For cross-lingual intervention transfer among EN/VI/FR/ZH, keep the selected
+layer and extraction position fixed and vary the direction and evaluation
+languages. Applying the EN direction to VI→EN translation uses
 `directions_en.pt` with `--lang vi --target_lang en --dir_lang en`.
-Repeat for each direction-language and evaluation-language pair, keeping the
-selected layer and extraction position fixed.
 
 ## Causal intervention with sparse features
 
 `dec_vec_weighted` constructs the SAE direction as
 $\sum_f \delta_f W_{\mathrm{dec}}[f]$, where $\delta_f$ is the mean
-negative-minus-positive feature activation at NP. It uses the same
-intervention convention and source-token scope as CAA.
+negative-minus-positive feature activation at NP.
 
-The EN-selected $K=1$ features and norm-matched coefficient magnitudes are:
+EN-selected $K=1$ features and norm-matched coefficients:
 
 | Model | Layer / feature | Feature file | $\lvert\alpha_{\mathrm{SAE}}\rvert$ |
 |---|---|---|---|
@@ -134,10 +129,9 @@ For transfer, change `--source_lang` and `--target_lang`, retaining
 `--feature_lang en`, the feature file, and the coefficients. Discovery data
 are still required to compute $\delta_f$ for fixed features.
 
-To select the top-$K$ features by $\delta_f$, omit `--feature_ids_json` and
-supply `--k_values`. Other layer/$K$ combinations require their own
-norm-matched coefficients, calculated from the CAA and SAE direction norms
-as described in the paper. The driver does not perform this calibration.
+For top-$K$ selection by $\delta_f$, replace `--feature_ids_json` with
+`--k_values`. Supply norm-matched coefficients for each layer/$K$ combination;
+the driver does not calculate them.
 
 ## Generalization
 
@@ -148,7 +142,6 @@ and its selected coefficient. Evaluate each language's Mini-minus-4 `test`
 split with English as the translation target. For example, RU uses
 `--lang ru --target_lang en --dir_lang en` in the CAA command, or
 `--source_lang ru --target_lang en --feature_lang en` in the SAE command.
-Keep `directions_en.pt` or the fixed EN feature file, respectively.
 
 ### Naturalistic sentences (FLORES-minus-4)
 
@@ -191,8 +184,7 @@ python scripts/sae_intervention_eval.py \
 Run removal separately with ranges for negative sources: use `--mode subtract`
 for CAA and `--scales -14` for this SAE feature. Each run accepts one range file.
 
-The CAA command above evaluates flips with the LLM judge. For SAE, pass the
-run's `details.jsonl` to the same judge after generation:
+CAA runs include LLM evaluation. Rescore SAE outputs after generation:
 
 ```bash
 python scripts/rescore_intervention_llm.py \
@@ -203,8 +195,7 @@ python scripts/rescore_intervention_llm.py \
 ```
 
 The judge checks baseline polarity, intervention polarity, and meaning
-preservation. Rescored results are written to `details_llm_v4.jsonl` and
-`summaries_en_llm_v4.json` beside the input file.
+preservation. Outputs: `details_llm_v4.jsonl` and `summaries_en_llm_v4.json`.
 
 ## Gaussian direction control
 

@@ -1,111 +1,118 @@
-# Negation translation datasets
+# Datasets
 
-Companion data release for the paper **_"Not" Is Not Lost In
-Translation_**. Two polarity-pair datasets covering the same four
-source languages (`en`, `vi`, `fr`, `zh`), organised as JSON Lines
-files split by language and by role (`extract` for direction
-estimation, `eval` for evaluation).
-
-| Dataset | Construction | Row count (per language) | Purpose |
-|---|---|---|---|
-| [Mini-minus-4](mini-minus-4/) | synthetic minpairs (LLM-generated, template-controlled) | 150 extract + 100 eval + 100 test | Direction estimation + dev tuning + held-out evaluation |
-| [FLORES-minus-4](flores-minus-4/) | naturalistic FLORES-200 sentences (LLM-negated, human-verified) | 216 eval | Generalization test — does a direction learned on minpairs transfer to real sentences? |
-
-Direction estimation for every experiment is performed on the
-**Mini-minus-4 `extract.jsonl`** files. FLORES-minus-4 is
-evaluation-only — there is no naturalistic extraction pool.
-
-## Directory layout
-
-```
-./
-├── README.md                       # this file
-├── mini-minus-4/
-│   ├── README.md                   # schema + reader for the synthetic dataset
-│   ├── en/{extract,eval,test}.jsonl
-│   ├── vi/{extract,eval,test}.jsonl
-│   ├── fr/{extract,eval,test}.jsonl
-│   └── zh/{extract,eval,test}.jsonl
-└── flores-minus-4/
-    ├── README.md                   # schema + reader for the naturalistic dataset
-    ├── en/eval.jsonl
-    ├── vi/eval.jsonl
-    ├── fr/eval.jsonl
-    └── zh/eval.jsonl
-```
-
-## Schema at a glance
-
-Every row in every file carries the core polarity-pair fields:
-`positive`, `negative`, `predicate`, `lang`, `split`. The two datasets
-diverge on regime-specific fields — see the per-dataset READMEs for
-the full tables:
-
-| field | Mini-minus-4 | FLORES-minus-4 |
+| Dataset | Source languages | Pairs per language |
 |---|---|---|
-| `positive`, `negative`, `predicate`, `lang`, `split` | ✓ | ✓ |
-| `expected_marker` | negator inserted by template (`"not"`, `"không"`, …) | — |
-| `neg_type` | `"sentential"` | — |
-| `regime` | `"be_modal"`, `"have_do"`, … | `"natural"` |
-| `domain` | topical (`"animals"`, …) | `"flores_minus_4"` |
-| `gen_model`, `generation_index` | generator tag and row id | — |
-| `flores_id` | — | FLORES-200 devtest id, joinable across languages |
-| `source_polarity` | — | `"positive"` / `"negative"` |
-| `main_clause` | — | `{"text","char_start","char_end"}` |
+| Mini-minus-4 | EN/VI/FR/ZH | 150 extraction, 100 evaluation, 100 test |
+| Mini-minus-4 unseen languages | RU/HI/AR/ID | 100 test |
+| FLORES-minus-4 | EN/VI/FR/ZH | 216 evaluation |
 
-## Minimal reader
+UTF-8 JSON Lines, one sentence pair per row:
 
-Both files are UTF-8 JSON Lines:
+```text
+mini-minus-4/{en,vi,fr,zh}/{extract,eval,test}.jsonl
+mini-minus-4/{ru,hi,ar,id}/test.jsonl
+flores-minus-4/{en,vi,fr,zh}/eval.jsonl
+```
+
+## Shared fields
+
+| Field | Type | Description |
+|---|---|---|
+| `positive` | string | Positive sentence |
+| `negative` | string | Negative counterpart |
+| `predicate` | string | Predicate annotation for the pair |
+| `lang` | string | Lowercase source language code |
+| `split` | string | `extract`, `eval`, or `test` |
+
+## Mini-minus-4
+
+Synthetic minimal pairs generated with GPT-5.4-mini. Positive and negative
+sentences share lexical content and structure apart from polarity.
+
+`extract`: CAA direction estimation and SAE feature selection;
+`eval`: intervention setting selection; `test`: held-out evaluation.
+Predicates do not overlap across splits.
+
+| Field | Type | Description |
+|---|---|---|
+| `expected_marker` | string | Negation marker used in the negative sentence |
+| `neg_type` | string | `sentential` |
+| `regime` | string | Predicate construction, such as `be_modal`, `have_do`, or `verb` |
+| `domain` | string | Topic of the sentence pair |
+| `generation_index` | integer | Index assigned during generation |
+| `gen_model` | string | `gpt-5.4-mini` |
+
+Example from `mini-minus-4/en/eval.jsonl`:
+
+```json
+{
+  "positive": "The parrot can talk.",
+  "negative": "The parrot can not talk.",
+  "predicate": "talk",
+  "lang": "en",
+  "neg_type": "sentential",
+  "regime": "be_modal",
+  "expected_marker": "not",
+  "domain": "animals",
+  "generation_index": 210,
+  "gen_model": "gpt-5.4-mini",
+  "split": "eval"
+}
+```
+
+## FLORES-minus-4
+
+Naturalistic polarity pairs derived from FLORES-200 devtest. GPT-5.6-Luna
+selects candidate sentences and generates polarity-flipped counterparts;
+GPT-5.6-Terra verifies grammaticality, polarity reversal, and meaning
+preservation apart from polarity.
+
+Pairs are aligned across languages by `flores_id`. Each language has 209
+positive originals and seven negative originals, all in `eval.jsonl`.
+
+| Field | Type | Description |
+|---|---|---|
+| `expected_marker` | string | Source negation marker when recorded; otherwise empty |
+| `regime` | string | `natural` |
+| `domain` | string | `flores_minus_4` |
+| `flores_id` | integer | FLORES-200 devtest ID shared across languages |
+| `source_polarity` | string | Polarity of the original FLORES sentence: `positive` or `negative` |
+| `main_clause` | object | Clause text and character offsets in `positive` |
+
+`main_clause` contains `text`, `char_start`, and `char_end`, with an exclusive
+end.
+
+Example from `flores-minus-4/en/eval.jsonl`:
+
+```json
+{
+  "positive": "He built a WiFi door bell, he said.",
+  "negative": "He did not build a WiFi door bell, he said.",
+  "predicate": "built a WiFi door bell",
+  "lang": "en",
+  "domain": "flores_minus_4",
+  "regime": "natural",
+  "expected_marker": "",
+  "split": "eval",
+  "flores_id": 6,
+  "source_polarity": "positive",
+  "main_clause": {
+    "text": "He built a WiFi door bell",
+    "char_start": 0,
+    "char_end": 24
+  }
+}
+```
+
+## Reading the data
+
+From the repository root:
 
 ```python
 import json
 from pathlib import Path
 
-def load(dataset: str, split: str, lang: str,
-         root=".") -> list[dict]:
-    p = Path(root) / dataset / lang / f"{split}.jsonl"
-    with p.open() as f:
-        return [json.loads(line) for line in f]
-
-mini_extract = load("mini-minus-4",   "extract", "en")   # 150 rows
-mini_eval    = load("mini-minus-4",   "eval",    "en")   # 100 rows
-mini_test    = load("mini-minus-4",   "test",    "en")   # 100 rows
-flores_eval  = load("flores-minus-4", "eval",    "en")   # 216 rows
+path = Path("data/mini-minus-4/en/extract.jsonl")
+with path.open(encoding="utf-8") as f:
+    pairs = [json.loads(line) for line in f]
 ```
-
-## Examples
-
-Mini-minus-4 (`mini-minus-4/en/eval.jsonl`):
-
-```json
-{"positive": "The parrot can talk.", "negative": "The parrot can not talk.", "predicate": "talk", "lang": "en", "neg_type": "sentential", "regime": "be_modal", "expected_marker": "not", "domain": "animals", "generation_index": 210, "gen_model": "gpt-5.4-mini", "split": "eval"}
-```
-
-FLORES-minus-4 (`flores-minus-4/en/eval.jsonl`):
-
-```json
-{"positive": "The program started at 8:30 p.m. local time (15.00 UTC).", "negative": "The program did not start at 8:30 p.m. local time (15.00 UTC).", "predicate": "started at 8:30 p.m. local time", "lang": "en", "domain": "flores_minus_4", "regime": "natural", "expected_marker": "", "split": "eval", "flores_id": 230, "source_polarity": "positive", "main_clause": {"text": "The program started at 8:30 p.m. local time", "char_start": 0, "char_end": 43}}
-```
-
-## Row counts
-
-| lang | mini extract | mini eval | mini test | flores eval |
-|---|---|---|---|---|
-| en | 150 | 100 | 100 | 216 |
-| vi | 150 | 100 | 100 | 216 |
-| fr | 150 | 100 | 100 | 216 |
-| zh | 150 | 100 | 100 | 216 |
-
-## Licensing
-
-- **Mini-minus-4**: generated with `gpt-5.4-mini`, released under Apache-2.0.
-- **FLORES-minus-4**: derived from FLORES-200 (dev split); the negated
-  counterparts are LLM-generated and human-verified. Derived work
-  inherits FLORES-200's **CC BY-SA 4.0** license.
-
-## Unseen source languages
-
-`mini-minus-4/{ru,hi,ar,id}/test.jsonl` contains 100 pairs per language.
-These test-only extensions evaluate transfer of EN-derived directions and
-features to Russian, Hindi, Arabic, and Indonesian, with EN as the target.
-Use `--split test` and retain EN as the direction/feature discovery language.
